@@ -1,0 +1,177 @@
+# KIRA — household routines as Home Assistant scripts.
+#
+# These are the routines the Hermes skill `kira-routines` calls by name. Entity
+# IDs are placeholders: rename the light/media entities to yours. If a script
+# references something that does not exist, HA refuses to load the whole
+# package, so delete the blocks you do not have before your first reload.
+#
+# Deliberately conservative: no locks, no alarm arming inside the automatic
+# steps. Those wait for a confirmation in the conversation.
+
+script:
+  kira_morning:
+    alias: KIRA morning
+    icon: mdi:weather-sunset-up
+    mode: single
+    sequence:
+      # Lights on slowly in the bedroom, then the landing.
+      - action: light.turn_on
+        target:
+          entity_id: light.bedroom_ceiling
+        data:
+          brightness_pct: 40
+          color_temp_kelvin: 2700
+          transition: 60
+      - delay: "00:00:30"
+      - action: light.turn_on
+        target:
+          entity_id: light.landing
+        data:
+          brightness_pct: 60
+          transition: 20
+      # Heating to the weekday daytime setpoint.
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.thermostat
+        data:
+          temperature: 20
+      # Read the weather out loud in the bedroom.
+      - variables:
+          forecast: "{{ state_attr('weather.home', 'temperature') }}"
+          condition: "{{ states('weather.home') }}"
+      - action: script.kira_announce
+        data:
+          message: >-
+            Good morning. It is {{ forecast | round(0) }} degrees and
+            {{ condition | replace('_', ' ') }}.
+          target: assist_satellite.kira_bedroom
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.kira_quiet_hours
+
+  kira_good_night:
+    alias: KIRA good night
+    icon: mdi:weather-night
+    mode: single
+    sequence:
+      - action: light.turn_off
+        target:
+          area_id: downstairs
+      - action: media_player.turn_off
+        target:
+          entity_id: media_player.living_room_tv
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.thermostat
+        data:
+          temperature: 17
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.kira_quiet_hours
+      - action: light.turn_off
+        target:
+          entity_id: light.bedroom_ceiling
+        data:
+          transition: 30
+
+  kira_movie_night:
+    alias: KIRA movie night
+    icon: mdi:movie-open
+    mode: single
+    sequence:
+      - action: light.turn_on
+        target:
+          entity_id: light.living_room
+        data:
+          brightness_pct: 15
+          color_temp_kelvin: 2400
+      - action: cover.close_cover
+        target:
+          entity_id: cover.living_room_blinds
+      - action: media_player.turn_on
+        target:
+          entity_id: media_player.living_room_tv
+      - action: media_player.select_source
+        target:
+          entity_id: media_player.living_room_tv
+        data:
+          source: Jellyfin
+      - action: media_player.volume_set
+        target:
+          entity_id: media_player.living_room_tv
+        data:
+          volume_level: 0.35
+
+  kira_away:
+    alias: KIRA away
+    icon: mdi:home-export-outline
+    mode: single
+    sequence:
+      - action: light.turn_off
+        target:
+          area_id: downstairs
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.thermostat
+        data:
+          temperature: 16
+      - action: media_player.turn_off
+        target:
+          entity_id: media_player.living_room_tv
+      # Cameras go to alert mode; Frigate's review alerts do the detecting.
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.kira_quiet_hours
+
+  kira_cosy:
+    alias: KIRA cosy
+    icon: mdi:sofa
+    mode: single
+    sequence:
+      - action: light.turn_on
+        target:
+          area_id: living_room
+        data:
+          brightness_pct: 30
+          color_temp_kelvin: 2200
+
+  # ------------------------------------------------------------ media shortcuts
+  # `media_player.play_media` is integration-specific and unreliable for
+  # Jellyfin browsing. One script per favourite is boring and it always works.
+  kira_play_comfort_film:
+    alias: KIRA play comfort film
+    icon: mdi:filmstrip
+    mode: single
+    sequence:
+      - action: media_player.play_media
+        target:
+          entity_id: media_player.jellyfin_living_room
+        data:
+          media_content_id: "Blade Runner 2049"
+          media_content_type: movie
+          enqueue: play
+
+  kira_play_radio:
+    alias: KIRA play radio
+    icon: mdi:radio
+    mode: single
+    sequence:
+      - action: media_player.play_media
+        target:
+          entity_id: media_player.kitchen_speaker
+        data:
+          media_content_id: "http://stream.example.local/radio.mp3"
+          media_content_type: music
+
+# The dashboard's "scenes" and "routines" rows read this to decide what to show.
+template:
+  - sensor:
+      - name: KIRA routines
+        unique_id: kira_routines
+        icon: mdi:script-text-play
+        state: "{{ states.script | selectattr('attributes.alias', 'defined') | list | count }}"
+        attributes:
+          names: >-
+            {{ states.script
+               | selectattr('attributes.alias', 'match', 'KIRA ')
+               | map(attribute='attributes.alias') | list }}

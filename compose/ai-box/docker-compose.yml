@@ -1,0 +1,322 @@
+# KIRA — AI box (Ryzen 5 5500 / 32 GB / RTX 3060 12 GB, CUDA)
+# Bulk media and Frigate recordings live on the 4 TB HDD; the OS, models and
+# Frigate database stay on the NVMe.
+#
+#   cd compose/ai-box && docker compose up -d
+#
+# Everything here is local. No service needs an API key, an account or an
+# internet connection at runtime (the internet is only used once, to pull
+# images and models).
+#
+# The HA box (OptiPlex) runs Home Assistant OS with add-ons — see
+# docs/ha-box.md. Mosquitto and Jellyfin live there; Frigate and the voice
+# services live here because they want the GPU and the CPU.
+
+name: kira-ai
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  # ---------------------------------------------------------------- brain GPU
+  ollama:
+    <<: *restart
+    image: ollama/ollama:latest
+    container_name: kira-ollama
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    environment:
+      OLLAMA_HOST: "0.0.0.0:11434"
+      # Keep the model warm: a cold 8B load costs more than the answer.
+      OLLAMA_KEEP_ALIVE: "24h"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
+      # The 12 GB card has room for the brain and vision model together, but
+      # they can still evict each other under a large context. Check `ollama ps`.
+      OLLAMA_MAX_LOADED_MODELS: "2"
+      # Hermes needs >= 64k context for agentic work. See docs/ollama.md for
+      # the VRAM trade-off and how to verify with `ollama ps`.
+      OLLAMA_CONTEXT_LENGTH: "${OLLAMA_CONTEXT_LENGTH:-65536}"
+    volumes:
+      - ollama:/root/.ollama
+      - ../../config/ollama:/kira:ro
+    # Docker Compose reserves the NVIDIA GPU when the host has the NVIDIA
+    # driver and nvidia-container-toolkit installed. No ROCm devices here.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ------------------------------------------------------------- brain agent
+  hermes:
+    <<: *restart
+    image: ${HERMES_IMAGE:-nousresearch/hermes-agent:stable}
+    container_name: kira-hermes
+    # s6-overlay is PID 1 in this image; keep the documented entrypoint.
+    command: gateway run
+    depends_on:
+      ollama:
+        condition: service_healthy
+    env_file:
+      - ../../.env
+    environment:
+      HERMES_UID: "${PUID:-1000}"
+      HERMES_GID: "${PGID:-1000}"
+      # The API server is how the KIRA bridge talks to the agent. Loopback-only
+      # by default, so it must be opened to the compose network explicitly.
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: "0.0.0.0"
+      API_SERVER_PORT: "8642"
+      API_SERVER_KEY: "${KIRA_HERMES_KEY:?set KIRA_HERMES_KEY in .env}"
+      API_SERVER_MODEL_NAME: "kira"
+      # Slow local models: do not let a cold start look like a hang.
+      HERMES_API_TIMEOUT: "1800"
+      HERMES_STREAM_READ_TIMEOUT: "1800"
+      # Gateway dashboard, LAN only, opt in with HERMES_DASHBOARD=1.
+      HERMES_DASHBOARD: "${HERMES_DASHBOARD:-0}"
+    volumes:
+      - ../../config/hermes:/opt/data
+    ports:
+      - "${HERMES_DASHBOARD_PORT:-9119}:9119"   # only answers when enabled above
+    shm_size: "1g"                              # browser tools need it
+    extra_hosts:
+      - "host.docker.internal:host-gateway"     # laptop/eGPU brain can be the host
+
+  # ------------------------------------------------------------------ router
+  bridge:
+    <<: *restart
+    build:
+      context: ../../bridge
+    container_name: kira-bridge
+    depends_on:
+      hermes:
+        condition: service_started
+      # Optional layers: the bridge starts without them and reports the gate as
+      # closed, so a missing search engine is degraded, not fatal.
+      searxng:
+        condition: service_started
+      chromium:
+        condition: service_started
+    env_file:
+      - ../../.env
+    environment:
+      KIRA_DB: "/data/kira.sqlite3"
+      HA_URL: "http://${HA_HOST}:8123"
+      HERMES_URL: "http://hermes:8642"
+      OLLAMA_URL: "http://ollama:11434"
+      FRIGATE_URL: "http://frigate:5000"
+      # Web access: SearXNG searches, Chromium reads pages (CDP, no GUI).
+      SEARXNG_URL: "http://searxng:8080"
+      CHROMIUM_CDP: "http://chromium:9222"
+      # The research profile has no house tools; it only researches.
+      KIRA_RESEARCH_URL: "http://hermes-research:8643"
+      KIRA_RESEARCH_KEY: "${KIRA_RESEARCH_KEY:-${KIRA_HERMES_KEY}}"
+      # Music: Jellyfin on the HA box, plus the local library and drop folder.
+      # The host paths below point at the 4 TB media disk.
+      JELLYFIN_URL: "${KIRA_JELLYFIN_URL:-}"
+      JELLYFIN_API_KEY: "${KIRA_JELLYFIN_API_KEY:-}"
+      KIRA_DROP_DIR: "/data/drop"
+      KIRA_MUSIC_DIR: "/data/music"
+      KIRA_REJECTED_DIR: "/data/drop/rejected"
+      KIRA_YTDLP: "/usr/local/bin/yt-dlp"
+      KIRA_SECRETS_DIR: "/run/kira-secrets"
+      KIRA_YOUTUBE_API_KEY: "${KIRA_YOUTUBE_API_KEY:-}"
+      KIRA_ALIASES: "/config/aliases.yaml"
+    volumes:
+      - bridge-data:/data
+      # Bind mounts, not named volumes: Jellyfin must be able to read the same
+      # files and the household must be able to drop an album in with a file
+      # manager. Both folders are gitignored.
+      - ${KIRA_MEDIA_ROOT:-/srv/media}/drop:/data/drop
+      - ${KIRA_MEDIA_ROOT:-/srv/media}/music:/data/music
+      - ../../config/aliases.yaml:/config/aliases.yaml:ro
+      - ../../config/secrets:/run/kira-secrets:ro
+    ports:
+      - "${BRIDGE_PORT:-8787}:8787"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8787/healthz')"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  # ------------------------------------------------------- research (optional)
+  # The second, deliberately powerless Hermes: web and social tools only. It has
+  # no Home Assistant plugin, no household memory and no camera access, so a
+  # poisoned web page cannot reach a lock.
+  hermes-research:
+    <<: *restart
+    image: ${HERMES_IMAGE:-nousresearch/hermes-agent:stable}
+    container_name: kira-hermes-research
+    command: gateway run
+    depends_on:
+      ollama:
+        condition: service_healthy
+    env_file:
+      - ../../.env
+    environment:
+      HERMES_UID: "${PUID:-1000}"
+      HERMES_GID: "${PGID:-1000}"
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: "0.0.0.0"
+      API_SERVER_PORT: "8643"
+      API_SERVER_KEY: "${KIRA_RESEARCH_KEY:-${KIRA_HERMES_KEY:?set KIRA_HERMES_KEY in .env}}"
+      API_SERVER_MODEL_NAME: "kira-research"
+      HERMES_API_TIMEOUT: "1800"
+      HERMES_STREAM_READ_TIMEOUT: "1800"
+      # Disable Hermes' own web tools: the bridge owns the gate and the source
+      # log, and the model must not fetch around it.
+      HERMES_WEB_ENABLED: "false"
+      HERMES_BROWSER_ENABLED: "false"
+    volumes:
+      - ../../config/hermes-research:/opt/data
+      - ../../config/hermes/skills:/opt/data/skills:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # ------------------------------------------------------------- web: search
+  searxng:
+    <<: *restart
+    image: ${SEARXNG_IMAGE:-searxng/searxng:latest}
+    container_name: kira-searxng
+    environment:
+      SEARXNG_BASE_URL: "http://searxng:8080/"
+      SEARXNG_SECRET: "${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}"
+      # No analytics, no public instance list, no outgoing tracking.
+      SEARXNG_DISABLE_METRICS: "1"
+    volumes:
+      - ../../config/searxng:/etc/searxng:ro
+      - searxng-data:/var/cache/searxng
+    ports:
+      - "${SEARXNG_PORT:-8888}:8080"
+
+  # -------------------------------------------------------------- web: reader
+  # Headless Chromium used by the bridge for page reads. No GUI, no profile, no
+  # downloads; it is a reader, not a browser for the household.
+  chromium:
+    <<: *restart
+    image: ${CHROMIUM_IMAGE:-zenika/alpine-chrome:latest}
+    container_name: kira-chromium
+    command:
+      - --no-sandbox
+      - --disable-gpu
+      - --disable-dev-shm-usage
+      - --remote-debugging-address=0.0.0.0
+      - --remote-debugging-port=9222
+      - --incognito
+      - about:blank
+    shm_size: "512mb"
+    ports:
+      - "${CHROMIUM_PORT:-9222}:9222"
+
+  # ------------------------------------------------------------------ cameras
+  frigate:
+    <<: *restart
+    image: ghcr.io/blakeblackshear/frigate:${FRIGATE_TAG:-stable}
+    container_name: kira-frigate
+    depends_on:
+      - ollama
+    environment:
+      FRIGATE_MQTT_HOST: "${MQTT_HOST:?set MQTT_HOST in .env}"
+      FRIGATE_MQTT_USER: "${MQTT_USER:-}"
+      FRIGATE_MQTT_PASSWORD: "${MQTT_PASSWORD:-}"
+      FRIGATE_RTSP_USER: "${FRIGATE_RTSP_USER:-admin}"
+      FRIGATE_RTSP_PASSWORD: "${FRIGATE_RTSP_PASSWORD:-}"
+      TZ: "${TZ:-UTC}"
+    volumes:
+      - ../../config/frigate:/config
+      # Recordings and snapshots go to the 4 TB SkyHawk.
+      - ${KIRA_MEDIA_ROOT:-/srv/media}/frigate:/media/frigate
+      # SQLite stays on the NVMe volume; do not put it on the spinning disk.
+      - frigate-db:/db
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      - "${FRIGATE_PORT:-5000}:5000"     # UI + API
+      - "8554:8554"                      # RTSP restream
+      - "8555:8555/tcp"                  # WebRTC
+      - "8555:8555/udp"
+    shm_size: "512mb"
+
+  # -------------------------------------------------------------- voice stack
+  # Wake word, STT and TTS all live here; HA (on the other box) connects to them
+  # over the LAN through the Wyoming integration. Satellites connect to HA.
+  openwakeword:
+    <<: *restart
+    image: rhasspy/wyoming-openwakeword:latest
+    container_name: kira-openwakeword
+    command: >
+      --uri tcp://0.0.0.0:10400
+      --custom-model-dir /custom
+      --preload-model kira
+      --threshold ${WAKE_THRESHOLD:-0.6}
+    volumes:
+      - ../../config/wakeword:/custom:ro
+    ports:
+      - "10400:10400"
+
+  whisper:
+    <<: *restart
+    image: rhasspy/wyoming-faster-whisper:latest
+    container_name: kira-whisper
+    command: >
+      --model ${WHISPER_MODEL:-small.en}
+      --language en
+      --beam-size 1
+      --uri tcp://0.0.0.0:10300
+    volumes:
+      - whisper-data:/data
+    ports:
+      - "10300:10300"
+
+  piper:
+    <<: *restart
+    image: rhasspy/wyoming-piper:latest
+    container_name: kira-piper
+    command: >
+      --voice ${PIPER_VOICE:-en_US-lessac-medium}
+      --uri tcp://0.0.0.0:10200
+    volumes:
+      - piper-data:/data
+    ports:
+      - "10200:10200"
+
+  # ------------------------------------------------------------------- panel
+  kira-core:
+    <<: *restart
+    build:
+      context: ../../kira-core
+    container_name: kira-core
+    depends_on:
+      - bridge
+    env_file:
+      - ../../.env
+    environment:
+      # Runtime config is written by the container entrypoint; nothing is baked
+      # into the bundle.
+      HA_URL: "http://${HA_HOST}:8123"
+      HA_TOKEN: "${KIRA_DASHBOARD_HA_TOKEN:-${HASS_TOKEN}}"
+      BRIDGE_URL: "http://${KIRA_HOST:-localhost}:${BRIDGE_PORT:-8787}"
+      BRIDGE_TOKEN: "${KIRA_TOKEN}"
+      JELLYFIN_URL: "${KIRA_JELLYFIN_URL}"
+      KIRA_LOW_POWER: "${KIRA_LOW_POWER:-0}"
+    ports:
+      - "${DASHBOARD_PORT:-8088}:80"
+
+volumes:
+  ollama:
+  bridge-data:
+  frigate-db:
+  whisper-data:
+  piper-data:
+  searxng-data:
+
+networks:
+  default:
+    name: kira-ai

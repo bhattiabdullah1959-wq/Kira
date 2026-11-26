@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en" data-power="high">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#04070d" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="KIRA CORE — the local control surface for the KIRA house assistant. Runs entirely on your own network."
+    />
+    <title>KIRA CORE</title>
+    <link rel="preload" href="/fonts/orbitron-700.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/rajdhani-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div class="hud" id="hud">
+      <!-- ------------------------------------------------------------- strip -->
+      <header class="strip" role="banner">
+        <div class="strip__brand">
+          <h1 class="strip__wordmark">KIRA CORE</h1>
+          <span class="strip__sub">local voice · no cloud</span>
+        </div>
+        <div class="strip__meta">
+          <span id="weather" aria-live="off">—</span>
+          <time class="clock" id="clock" datetime="">--:--</time>
+          <button class="btn btn--ghost" id="sound-toggle" type="button" aria-pressed="false">
+            Sound off
+          </button>
+          <button class="btn btn--ghost" id="power-toggle" type="button" aria-pressed="false">
+            Low power
+          </button>
+        </div>
+      </header>
+
+      <main class="hud-main" id="main">
+        <!-- ------------------------------------------------------------ orb -->
+        <section class="panel orb-panel area-orb" aria-labelledby="orb-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="orb-title">Core</h2>
+            <span class="chip" id="orb-engine">local</span>
+          </div>
+          <div class="orb-stage" id="orb-stage">
+            <div id="orb-canvas" aria-hidden="true"></div>
+            <div class="orb-fallback" id="orb-fallback" hidden>
+              <div class="orb-fallback__ring"></div>
+            </div>
+          </div>
+          <div class="orb-state">
+            <span>state <span class="orb-state__value" id="orb-state-value">idle</span></span>
+            <span>latency <span class="orb-state__value" id="orb-latency">—</span></span>
+          </div>
+          <p class="sr-only" id="orb-live" role="status" aria-live="polite"></p>
+        </section>
+
+        <!-- ------------------------------------------------------ transcript -->
+        <section class="panel area-transcript" aria-labelledby="transcript-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="transcript-title">Transcript</h2>
+            <button
+              class="btn btn--ghost"
+              id="clear-transcript"
+              type="button"
+              data-clear-transcript
+            >Clear</button>
+            <span class="panel__hint" id="bridge-state">link —</span>
+          </div>
+          <div class="panel__body">
+            <div class="transcript" id="transcript" aria-live="polite" aria-relevant="additions"></div>
+          </div>
+        </section>
+
+        <!-- ------------------------------------------------------------ house -->
+        <section class="panel area-home" aria-labelledby="home-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="home-title">House</h2>
+            <span class="panel__hint" id="home-hint">—</span>
+          </div>
+          <div class="panel__body">
+            <div class="tabs" id="rooms" role="tablist" aria-label="Rooms"></div>
+            <div class="scenes" id="scenes" role="group" aria-label="Scenes"></div>
+            <div id="devices"></div>
+          </div>
+        </section>
+
+        <!-- ---------------------------------------------------------- cameras -->
+        <section class="panel area-cameras" aria-labelledby="cameras-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="cameras-title">Cameras</h2>
+            <span class="panel__hint" id="cameras-hint">frigate</span>
+          </div>
+          <div class="panel__body">
+            <div class="cameras" id="cameras"></div>
+            <p class="empty" id="cameras-empty">No camera configured.</p>
+          </div>
+        </section>
+
+        <!-- ----------------------------------------------------------- system -->
+        <section class="panel area-system" aria-labelledby="system-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="system-title">System</h2>
+            <span class="panel__hint" id="system-hint">—</span>
+          </div>
+          <div class="panel__body">
+            <div id="metrics"></div>
+            <div id="services"></div>
+            <p class="panel__hint" id="guarantees">No account · no subscription · no ads</p>
+          </div>
+        </section>
+
+        <!-- -------------------------------------------------------- satellites -->
+        <section class="panel area-satellites" aria-labelledby="satellites-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="satellites-title">Satellites</h2>
+            <span class="panel__hint" id="satellites-hint">—</span>
+          </div>
+          <div class="panel__body">
+            <div id="satellites"></div>
+            <p class="panel__hint" id="satellite-mute-note">Mute stops announcements from that room; listening stays on.</p>
+          </div>
+        </section>
+
+        <!-- ------------------------------------------------------------ timers -->
+        <section class="panel area-timers" aria-labelledby="timers-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="timers-title">Timers &amp; lists</h2>
+            <span class="panel__hint" id="timers-hint">—</span>
+          </div>
+          <div class="panel__body scroll-thin" tabindex="0" role="region" aria-label="Timers and lists">
+            <div id="timers"></div>
+            <div id="lists"></div>
+          </div>
+        </section>
+
+        <!-- ------------------------------------------------------------- media -->
+        <section class="panel area-media" aria-labelledby="media-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="media-title">Media</h2>
+            <a class="chip" id="jellyfin-link" href="#" rel="noreferrer">Jellyfin</a>
+          </div>
+          <div class="panel__body">
+            <div id="media">
+              <p class="empty">Nothing playing.</p>
+            </div>
+            <div class="transport" id="transport" aria-label="Playback"></div>
+            <div class="scenes" id="jellyfin-shortcuts" role="group" aria-label="Jellyfin shortcuts"></div>
+          </div>
+        </section>
+      </main>
+
+      <!-- --------------------------------------------------------- composer -->
+      <form class="composer" id="composer" role="search">
+        <label class="composer__label" for="command">Ask KIRA</label>
+        <input
+          class="composer__input"
+          id="command"
+          name="command"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="say it, or type it"
+          aria-describedby="composer-hint"
+        />
+        <span class="sr-only" id="composer-hint">Press Enter to send your command to KIRA.</span>
+        <button class="btn btn--primary" id="send" type="submit">Send</button>
+      </form>
+      <p class="sr-only" id="composer-status" role="status" aria-live="polite"></p>
+    </div>
+
+    <!-- ------------------------------------------------------- alert dialog -->
+    <div class="alert-overlay" id="alert" hidden>
+      <div class="alert-card" role="dialog" aria-modal="true" aria-labelledby="alert-title" aria-describedby="alert-text">
+        <p class="alert-card__title" id="alert-title">Person detected</p>
+        <img id="alert-image" alt="Snapshot from the camera that detected a person" hidden />
+        <p class="alert-card__text" id="alert-text"></p>
+        <div class="transport">
+          <button class="btn btn--alert" id="alert-dismiss" type="button">Dismiss</button>
+          <button class="btn" id="alert-announce" type="button">Say it again</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- --------------------------------------------------------- boot screen -->
+    <div class="boot" id="boot">
+      <div class="boot__inner">
+        <p class="boot__sub">local assistant core</p>
+        <p class="boot__title">KIRA CORE</p>
+        <div class="boot__bar"><span id="boot-bar"></span></div>
+        <div class="boot__log" id="boot-log" aria-live="polite"></div>
+        <div class="boot__actions">
+          <span class="boot__sub" id="boot-status">initialising</span>
+          <button class="btn btn--ghost" id="boot-skip" type="button">Skip</button>
+        </div>
+      </div>
+    </div>
+
+    <noscript>
+      <p style="padding: 1rem; color: #e2f4ff">
+        KIRA CORE needs JavaScript. It is a local panel — nothing is sent anywhere
+        except your own Home Assistant and KIRA bridge.
+      </p>
+    </noscript>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

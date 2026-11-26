@@ -1,0 +1,60 @@
+# KIRA — Home Assistant configuration.
+#
+# Copy the contents into your existing /config/configuration.yaml (do not
+# replace a working config blindly), or copy this whole folder to /config if
+# this is a fresh HA OS install.
+#
+# What must still be done in the UI (it is config-entry / storage, not YAML):
+#   1. Settings > Devices & services > Add integration:
+#        - Wyoming Protocol  (x2)   AI box IP, ports 10300 (whisper) / 10200 (piper)
+#        - Wyoming Protocol  (x1)   AI box IP, port 10400 (openWakeWord) + "kira" model
+#        - OpenAI Conversation      base URL http://<ai-box>:8787/v1, model "kira",
+#                                   API key = KIRA_TOKEN, control = No control
+#        - Frigate (optional, for camera entities in HA)
+#        - Jellyfin (optional, for the media player)
+#   2. Settings > Voice assistants > Add assistant "KIRA":
+#        conversation agent: the OpenAI entry from step 1
+#        speech-to-text: faster-whisper   text-to-speech: piper
+#        wake word: kira
+#   3. Settings > Devices & services > Assist satellites: assign each Pi to its
+#      area (kitchen, hall, bedroom...). The areas are what "the kitchen" means.
+#
+# See docs/home-assistant.md for the click-by-click version.
+
+homeassistant:
+  name: Home
+  latitude: !secret home_latitude
+  longitude: !secret home_longitude
+  elevation: !secret home_elevation
+  unit_system: metric
+  currency: GBP
+  country: GB
+  time_zone: Europe/London
+  packages: !include_dir_named packages
+
+# Wyoming services (STT/TTS/wake word) on the AI box. Replace the host with your
+# AI box IP; the tokens are not secrets, Wyoming is a plain LAN protocol.
+wyoming:
+  - host: 192.168.1.20
+    port: 10300
+  - host: 192.168.1.20
+    port: 10200
+  - host: 192.168.1.20
+    port: 10400
+
+# Local sentence templates that Home Assistant answers instantly, without an
+# LLM. Keep this file for the handful of phrasings your household actually uses.
+conversation:
+
+intent_script: !include intent_script.yaml
+
+http:
+  # The dashboard talks to HA from another origin on the LAN.
+  cors_allowed_origins:
+    - "http://192.168.1.20:8088"
+
+logger:
+  default: warning
+  logs:
+    homeassistant.components.conversation: info
+    custom_components.openai_conversation: info

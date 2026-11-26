@@ -1,0 +1,32 @@
+# KIRA — Hermes research profile.
+#
+# Rendered by scripts/render-hermes-config.sh into config/hermes-research/config.yaml.
+#
+# This profile exists so the house profile can keep its tools and its memory
+# while web content stays quarantined: no homeassistant platform, no HA token,
+# no household memory files. It shares only the skills directory (mounted
+# read-only) and the model.
+
+model:
+  provider: "custom"
+  base_url: "${OLLAMA_BASE_URL}"
+  default: "${KIRA_BRAIN_MODEL}"
+  api_key: "no-key"
+
+providers:
+  ollama:
+    base_url: "${OLLAMA_BASE_URL}"
+
+gateway:
+  api_server:
+    enabled: true
+    host: "0.0.0.0"
+    port: 8643
+    model_name: "kira-research"
+    # key comes from KIRA_RESEARCH_KEY in .env — never put it here.
+
+# Deliberately absent: `platforms.homeassistant`. A web page must not be able
+# to reach a lock, a camera or an alarm through this profile.
+
+security:
+  allow_lazy_installs: false

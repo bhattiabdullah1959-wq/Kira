@@ -1,0 +1,132 @@
+# KIRA — unknown person alert.
+#
+# Frigate (AI box) --MQTT--> this automation --> KIRA bridge /api/intruder
+#   --> vision model on Ollama describes the snapshot
+#   --> KIRA speaks through the satellite nearest that camera
+#   --> the dashboard shows the alert in red (bridge broadcasts it)
+#
+# What KIRA says is generated, then constrained by SOUL.md: calm, specific,
+# two sentences, never "intruder" unless the household has said so.
+
+automation:
+  - id: kira_person_at_camera
+    alias: KIRA person detected at a camera
+    description: Send person events to the bridge for a description and an alert.
+    mode: queued
+    max: 10
+    trigger:
+      - platform: mqtt
+        topic: frigate/events
+    # Only the first message for a tracked person, inside a watched zone.
+    condition:
+      - condition: template
+        value_template: >-
+          {{ trigger.payload_json.type == 'new'
+             and trigger.payload_json.after.label == 'person'
+             and (trigger.payload_json.after.entered_zones | default([]) | length > 0) }}
+      - condition: template
+        value_template: >-
+          {{ trigger.payload_json.after.camera in ['front_door', 'driveway'] }}
+    variables:
+      camera: "{{ trigger.payload_json.after.camera }}"
+      event_id: "{{ trigger.payload_json.after.id }}"
+      score: "{{ trigger.payload_json.after.top_score | default(0) }}"
+      zones: "{{ trigger.payload_json.after.entered_zones | default([]) | tojson }}"
+      # Frigate's snapshot for this event; the bridge can also pull its own.
+      snapshot_url: >-
+        http://192.168.1.20:5000/api/events/{{ trigger.payload_json.after.id }}/snapshot.jpg
+      target: >-
+        {% set map = {'front_door': 'assist_satellite.kira_hall',
+                      'driveway': 'assist_satellite.kira_kitchen'} %}
+        {{ map.get(camera, 'assist_satellite.kira_hall') }}
+      quiet: "{{ is_state('input_boolean.kira_quiet_hours', 'on') }}"
+    action:
+      # Always describe and record. Speaking is decided by quiet hours below.
+      - action: rest_command.kira_intruder
+        data:
+          camera: "{{ camera }}"
+          event_id: "{{ event_id }}"
+          score: "{{ score }}"
+          zones: "{{ zones }}"
+          snapshot_url: "{{ snapshot_url }}"
+          speak: "{{ not quiet or camera == 'front_door' }}"
+      - action: mqtt.publish
+        data:
+          topic: kira/events/last
+          retain: true
+          payload: >-
+            {"camera": "{{ camera }}", "description": "person detected",
+             "at": "{{ now().isoformat() }}", "event_id": "{{ event_id }}"}
+
+  - id: kira_alarm_wake
+    alias: KIRA wake alarm
+    description: Play the morning routine on the bedroom satellite at the set alarm time.
+    mode: single
+    trigger:
+      - platform: time
+        at: input_datetime.kira_alarm_weekday
+    condition:
+      - condition: state
+        entity_id: input_boolean.kira_alarm_enabled
+        state: "on"
+    action:
+      - action: script.kira_announce
+        data:
+          message: Good morning. Time to get up.
+          target: assist_satellite.kira_bedroom
+          force: true
+      - action: script.kira_morning
+
+  - id: kira_quiet_hours
+    alias: KIRA quiet hours window
+    trigger:
+      - platform: time
+        at: "23:00:00"
+      - platform: time
+        at: "07:00:00"
+    action:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ now().hour == 23 }}"
+            sequence:
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.kira_quiet_hours
+        default:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.kira_quiet_hours
+
+  - id: kira_brain_follow_ha
+    alias: KIRA brain follows the HA switch
+    description: Keep the bridge's brain mode in sync with input_select.kira_brain.
+    trigger:
+      - platform: state
+        entity_id: input_select.kira_brain
+    action:
+      - action: rest_command.kira_set_brain
+        data:
+          mode: "{{ trigger.to_state.state }}"
+          endpoint: ""
+
+script:
+  # On-demand camera check, called by the Hermes camera skill.
+  kira_check_camera:
+    alias: KIRA check camera
+    icon: mdi:cctv
+    mode: single
+    fields:
+      camera:
+        description: Frigate camera name.
+        example: front_door
+        default: front_door
+    sequence:
+      - action: rest_command.kira_intruder
+        data:
+          camera: "{{ camera }}"
+          speak: false
+          snapshot_url: "http://192.168.1.20:5000/api/{{ camera }}/latest.jpg"
+      # The bridge answers asynchronously; give it a moment, then let the
+      # conversation read sensor.kira_last_camera_event.
+      - delay: "00:00:06"

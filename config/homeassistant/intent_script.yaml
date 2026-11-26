@@ -1,0 +1,104 @@
+# KIRA — what the instant sentences actually do.
+#
+# Loaded by `intent_script: !include intent_script.yaml` in configuration.yaml.
+# Every entry here is answered by Home Assistant in milliseconds, before the
+# KIRA bridge and before Hermes. Speech is deliberately one short clause: the
+# satellite speaks it immediately, then the action finishes in the background.
+
+KiraMorning:
+  speech:
+    text: "Morning. Lights coming up."
+  action:
+    - action: script.kira_morning
+
+KiraGoodNight:
+  speech:
+    text: "Good night. Locking the house down."
+  action:
+    - action: script.kira_good_night
+
+KiraMovieNight:
+  speech:
+    text: "Cinema mode."
+  action:
+    - action: script.kira_movie_night
+
+KiraAway:
+  speech:
+    text: "Away mode. I'll keep an eye on the cameras."
+  action:
+    - action: script.kira_away
+
+KiraCosy:
+  speech:
+    text: "Cosy."
+  action:
+    - action: script.kira_cosy
+
+KiraQuietHoursOn:
+  speech:
+    text: "I'll keep it down."
+  action:
+    - action: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.kira_quiet_hours
+
+KiraQuietHoursOff:
+  speech:
+    text: "Back to normal."
+  action:
+    - action: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.kira_quiet_hours
+
+KiraBrainPause:
+  speech:
+    text: "Thinking paused. Simple commands still work."
+  action:
+    - action: script.kira_set_brain
+      data:
+        mode: paused
+
+KiraBrainResume:
+  speech:
+    text: "Thinking again."
+  action:
+    - action: script.kira_set_brain
+      data:
+        mode: local
+
+KiraCheckCamera:
+  speech:
+    text: "Checking the {{ camera | replace('_', ' ') }}."
+  action:
+    - action: script.kira_check_camera
+      data:
+        camera: "{{ camera }}"
+
+KiraAnnounceKitchen:
+  speech:
+    text: "Saying it in the kitchen."
+  action:
+    - action: script.kira_announce
+      data:
+        message: "{{ message }}"
+        target: "{{ room }}"
+
+KiraAnnounceAll:
+  speech:
+    text: "Announcing."
+  action:
+    - action: script.kira_announce
+      data:
+        message: "{{ message }}"
+        target: all
+
+KiraTimerQuick:
+  speech:
+    text: "Timer, {{ minutes }} minutes."
+  action:
+    - action: timer.start
+      target:
+        entity_id: timer.kitchen
+      data:
+        duration: "{{ '%02d:%02d:00' | format(minutes | int // 60, minutes | int % 60) }}"

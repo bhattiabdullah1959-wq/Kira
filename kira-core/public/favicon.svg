@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="KIRA">
+  <!-- Original mark: two open brackets around a core node, drawn for KIRA CORE.
+       Deliberately not a ring: no shared shape, colour pair or letterform with
+       any third-party assistant logo. -->
+  <rect width="64" height="64" fill="#04070d"/>
+  <g fill="none" stroke="#38f6ff" stroke-width="4" stroke-linecap="square">
+    <path d="M23 15H15v34h8"/>
+    <path d="M41 15h8v34h-8"/>
+  </g>
+  <circle cx="32" cy="32" r="6" fill="#38f6ff"/>
+</svg>

@@ -1,0 +1,35 @@
+# KIRA brain: hermes3:8b with the context window Hermes Agent needs.
+#
+#   docker compose -f compose/ai-box/docker-compose.yml \
+#     exec -T ollama ollama create hermes3:8b-64k -f /kira/Modelfile
+#
+# Why: Ollama defaults to a 2048-token context. Hermes' system prompt plus tool
+# schemas alone are larger than that, so the model silently truncates and the
+# agent starts forgetting its own tools. Hermes documents 64k as the minimum for
+# agentic work.
+#
+# 12 GB VRAM reality check (RTX 3060): the 8B Q4 weights take ~4.7 GB, which
+# leaves roughly 7 GB for the KV cache and runtime. 64k tokens with q8_0 KV and
+# flash attention should fit; if the vision model is loaded too, one may spill.
+# If `ollama ps` shows a large CPU share and answers crawl, lower num_ctx to
+# 32768 here and re-create the model.
+#
+# Check it took:
+#   docker exec kira-ollama ollama ps
+#   (look at CONTEXT — it should read 65536, not 2048)
+
+FROM hermes3:8b
+
+PARAMETER num_ctx 65536
+PARAMETER temperature 0.6
+PARAMETER top_p 0.9
+PARAMETER repeat_penalty 1.05
+# Spoken answers are short. This is a hard ceiling, not a target.
+PARAMETER num_predict 512
+
+SYSTEM """
+You are KIRA, the voice assistant of this house. Answers are read aloud, so
+they must be one or two short sentences, with no markdown, lists or emoji.
+Use Home Assistant tools to act on the house. Ask before unlocking doors or
+disarming alarms. Say when you do not know something.
+"""

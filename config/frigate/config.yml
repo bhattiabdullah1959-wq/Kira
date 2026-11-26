@@ -1,0 +1,139 @@
+# KIRA — Frigate NVR on the AI box.
+#
+# Mounted at /config/config.yml by compose/ai-box. Values in {FRIGATE_...} are
+# read from the container environment (see compose/ai-box/docker-compose.yml and
+# the root .env). Camera names here must match KIRA_CAMERAS in .env.
+#
+# Before first start: replace the RTSP URLs with your cameras', and check
+# `docker logs kira-frigate` for the "detector started" line.
+
+mqtt:
+  enabled: true
+  host: "{FRIGATE_MQTT_HOST}"
+  port: 1883
+  user: "{FRIGATE_MQTT_USER}"
+  password: "{FRIGATE_MQTT_PASSWORD}"
+  topic_prefix: frigate
+  client_id: kira-frigate
+
+# Default detector: CPU. Works on any box, slower, fine for two cameras at
+# 5 fps. The RTX 3060 is left to Ollama by default. If you want GPU detection,
+# use the TensorRT Frigate image, download a supported model, and replace this
+# block with an onnx/tensorrt detector. Both are documented at
+# https://docs.frigate.video/configuration/object_detectors/
+detectors:
+  cpu1:
+    type: cpu
+    num_threads: 3
+
+# Recordings and snapshots live on the 4 TB SkyHawk. The SQLite database is
+# mounted from the NVMe at /db by compose; keeping it off the HDD avoids random
+# writes competing with continuous recordings.
+database:
+  path: /db/frigate.db
+
+record:
+  enabled: true
+  retain:
+    days: 3
+    mode: motion
+  alerts:
+    retain:
+      days: 14
+  detections:
+    retain:
+      days: 7
+
+snapshots:
+  enabled: true
+  clean_copy: true
+  timestamp: false
+  bounding_box: true
+  crop: false
+  retain:
+    default: 14
+    objects:
+      person: 30
+
+objects:
+  track:
+    - person
+    - car
+    - dog
+    - cat
+  filters:
+    person:
+      # Ignore tiny blobs (a person at the far end of a long driveway).
+      min_area: 2500
+      min_score: 0.6
+      threshold: 0.75
+
+# go2rtc gives the dashboard and HA a single connection per camera.
+go2rtc:
+  streams:
+    front_door:
+      - "rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@192.168.1.31:554/Streaming/Channels/101"
+    driveway:
+      - "rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@192.168.1.32:554/Streaming/Channels/101"
+
+cameras:
+  front_door:
+    enabled: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/front_door
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect:
+      enabled: true
+      width: 1280
+      height: 720
+      fps: 5
+    zones:
+      porch:
+        coordinates: 0.05,0.35,0.55,0.35,0.55,0.95,0.05,0.95
+        objects:
+          - person
+    review:
+      alerts:
+        labels:
+          - person
+        required_zones:
+          - porch
+
+  driveway:
+    enabled: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/driveway
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect:
+      enabled: true
+      width: 1280
+      height: 720
+      fps: 5
+    objects:
+      filters:
+        person:
+          # The driveway sees the road; only count people close to the house.
+          min_area: 6000
+    zones:
+      drive:
+        coordinates: 0.1,0.4,0.9,0.4,0.9,0.95,0.1,0.95
+        objects:
+          - person
+    review:
+      alerts:
+        labels:
+          - person
+        required_zones:
+          - drive
+
+# The alert path (Frigate -> MQTT -> HA -> KIRA bridge) is in
+# config/homeassistant/packages/kira_intruder.yaml. Frigate itself only
+# detects; KIRA is what speaks.

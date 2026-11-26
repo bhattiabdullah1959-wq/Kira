@@ -1,0 +1,20 @@
+[Unit]
+Description=KIRA stack (docker compose)
+Requires=kira-prepare.service docker.service
+After=kira-prepare.service docker.service network-online.target local-fs.target
+Wants=network-online.target
+# The 4 TB disk is where recordings and the media library live. A missing mount
+# must fail this unit loudly, not quietly fill the NVMe with Frigate clips.
+RequiresMountsFor=/srv/media
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# First start pulls ~8 GB of images, so the start timeout is generous.
+ExecStart=/usr/bin/docker compose -f /usr/share/kira/compose/ai-box/docker-compose.yml up -d --remove-orphans
+ExecStop=/usr/bin/docker compose -f /usr/share/kira/compose/ai-box/docker-compose.yml down
+TimeoutStartSec=3600
+TimeoutStopSec=180
+
+[Install]
+WantedBy=multi-user.target

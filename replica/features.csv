@@ -1,0 +1,103 @@
+feature,area,priority,original,clone,notes
+Wake word starts the conversation,voice loop,must,yes,yes,openWakeWord service + training notebook + per-Pi installer; model trained by the household
+Answer out loud in under two seconds for simple commands,voice loop,must,yes,yes,HA-first routing in the bridge; fast path unit-tested; real latency unmeasured without hardware
+Follow-up without repeating the wake word,voice loop,should,yes,partial,HA returns continue_conversation; satellite must honour it; not verified on a Pi
+Interrupt KIRA while it is speaking,voice loop,should,yes,partial,satellite VAD + echo cancellation configured; real barge-in needs hardware
+Mic mute switch,voice loop,should,yes,partial,per-room DND/announcement booleans and quiet hours; physical mute button is satellite hardware
+Turn lights and switches on or off by room,smart home,must,yes,yes,HA built-in intents; rooms come from HA areas
+Dim lights and set colour,smart home,should,yes,yes,HA built-in light intents; no KIRA code needed
+Run a scene by name,smart home,must,yes,yes,HA scene intents plus scene buttons on the panel
+Thermostat setpoint and mode,smart home,could,yes,yes,HA climate intents; routine scripts also set temperature
+Pair Zigbee devices and give them rooms,smart home,must,yes,yes,ZHA by default with the Sonoff dongle; Z2M documented as a switch
+Timers with cancel and multiple at once,timers,must,yes,yes,kira-timers skill over HA timer helpers; panel countdown
+Alarms with a wake sound,timers,must,yes,yes,input_datetime + automation + bedroom satellite announcement
+Reminders attached to a time,timers,must,yes,yes,todo item + timer helper; kira-timers skill
+Shopping list add check off clear,lists,must,yes,yes,HA todo.shopping_list; kira-lists skill
+To-do list add check off,lists,must,yes,yes,HA todo.kira_todo
+Weather now and today,information,must,yes,yes,reads HA weather entity; no cloud key from KIRA
+General knowledge questions,information,must,yes,yes,answered from the local 8B model's own knowledge; phrased for speech
+Live news scores prices and opening hours,information,must,yes,partial,"router detects live-data questions, bridge searches + reads, research profile summarises; closed gate refuses; tested with fakes — downgraded: router path tested with a fake web layer; research profile not run"
+Read a web page the household names,information,should,no,partial,bridge /api/web/read via SearXNG results + headless Chromium; private hosts refused; untested without the sidecar — downgraded: mocked httpx only; SearXNG/Chromium sidecars not run
+Casual multi-turn conversation,information,must,yes,yes,Hermes with X-Hermes-Session-Id and cross-session memory
+Voice-driven multi-step routines,routines,must,yes,yes,kira-routines skill calls script.kira_* routines
+Scheduled routines on time or sensor,routines,should,yes,yes,HA automations included for alarm and quiet hours; others are template automations
+Create a routine by voice,routines,should,yes,partial,drafts the steps into memory and says a file edit is needed; cannot write HA scripts from a voice turn
+Music play pause next volume,media,should,yes,yes,HA media_player services via kira-media skill and panel transport
+Multi-room audio group,media,could,yes,partial,media_player.join when the speakers support it; no snapcast/sync server shipped
+Play music from YouTube or YouTube Music,media,should,yes,partial,MusicRouter tries yt-dlp search then the HA player; stream only. Not run here: no yt-dlp/HA
+Online-first music with local fallback,media,must,yes,partial,"tested: order, 3 s timeout, silent fall-through, source badge and fallback_from — downgraded: fallback logic tested with fake adapters; real YouTube/HA calls not run"
+Silent fallback when a source fails,media,must,yes,yes,"3 s per source, silent next source, note only when every online source fails; tested"
+Local music when the internet is down,media,must,yes,partial,gate closed skips online entirely; note explains why it is local — downgraded: local adapter faked in tests; Jellyfin not reached
+Source override by voice or UI,media,should,yes,yes,override=local plus reorderable order via /api/music/sources
+Stream only never download,media,must,yes,yes,"no download, conversion or recording code exists; the rule is written into the spec"
+Local library kept maintained,media,should,yes,partial,"drop-folder importer: ffprobe, tags, MusicBrainz, sha duplicate check, rejects, Jellyfin scan — downgraded: importer tested with injected ffprobe/tagger/scanner; real tools not run"
+Announcements to every room,announcements,should,yes,yes,script.kira_announce loops assist_satellite.announce
+Announcement to one room,announcements,should,yes,yes,target a satellite entity or room in the skill
+Two-way Drop In style intercom,announcements,could,yes,partial,speak-only through a satellite; no live return audio channel
+Do Not Disturb per room,announcements,could,yes,yes,input_boolean.kira_dnd_* plus quiet hours in the announce script
+Camera live view on a screen,cameras,should,yes,yes,Frigate latest-frame proxy tiles on KIRA CORE
+Person detected on camera spoken alert,cameras,must,yes,yes,Frigate MQTT to HA automation to bridge to nearest satellite; zones and quiet hours
+Vision model describes an unknown person,cameras,must,no,yes,KIRA extra: qwen2.5vl over Frigate snapshot before speaking
+Talk to the person through the satellite,cameras,could,yes,partial,one-way announcement only; the household cannot hear a reply
+Jellyfin playback control in the home theatre,media,should,no,yes,KIRA extra: HA Jellyfin media_player plus per-favourite scripts
+Wall dashboard with orb and live state,ui,must,no,yes,"KIRA CORE: Three.js orb driven by pipeline events, offline bundle"
+Text commands from the dashboard,ui,should,yes,yes,"composer posts to the bridge, same router as voice"
+System health panel,ui,should,no,yes,"KIRA extra: CPU/GPU/VRAM/temps, model loaded, service dots"
+Show where an answer came from,ui,should,yes,partial,transcript provenance line: SOURCES or LOCAL KNOWLEDGE from the bridge's web event — downgraded: line implemented and panel verified against a live bridge; no live web turn was produced
+Online or offline indicator in the HUD,ui,should,no,yes,"KIRA extra: ONLINE / OFFLINE / OFFLINE · MANUAL chip with reason and latency; verified against a live local bridge (measured 65-140 ms)"
+Social tab with player and action log,ui,should,no,partial,"panel with kill switch, service toggle, log and confirmation sheet; verified live with seeded rows; no embedded player"
+Move the brain to another machine,gaming,should,no,yes,single OLLAMA_BASE_URL + render script + gaming-mode.sh remote
+Pause the AI for gaming,gaming,should,no,yes,bridge brain mode paused; HA intents keep working
+Use the web only when a question needs it,web,must,yes,partial,"HA intents first, then a live-data/""look it up"" heuristic, then the agent; house commands never search; tested — downgraded: router tested with a fake web layer; HA and Hermes not run"
+Answer from its own knowledge when the internet is down,web,must,yes,partial,"gate-closed turns go to the local model and the transcript is marked LOCAL KNOWLEDGE — downgraded: depends on the local Hermes/Ollama pair, which is not running here"
+Say plainly when live data is unavailable,web,must,yes,partial,explicit refusal line by reason (manual_offline / timeout / error); tested — downgraded: refusal path tested with a fake web layer only
+Offer to retry when the connection returns,web,could,yes,no,for the specific question it could not check
+Local features keep working with the internet down,web,must,yes,yes,the whole local stack is offline by design; nothing calls out
+SearXNG search backend,web,must,no,partial,searxng service + JSON format; bridge search/read tested with mocks — downgraded: service defined in compose; never started here
+internet_up connectivity flag,web,must,no,partial,"DNS + two probes, 30 s loop and fresh check per call; tested — downgraded: gate logic tested with injected probes; default probes never ran"
+Manual offline mode toggle,web,must,no,yes,"PUT /api/net/offline, sticky, wins over a successful probe; tested"
+Browsing isolated from cameras memory and devices,web,must,no,partial,"second Hermes profile: no HA platform, no household memory, own port and key — downgraded: profile config exists; the second Hermes has never run"
+Per-service social skills off by default,social,must,no,yes,SocialService defaults off; enable per service; tested
+Read-only social by default,social,must,no,yes,service rows default enabled=0 read_only=1; writes refused unless explicitly enabled; tested
+Confirmation before any social write,social,must,no,yes,read-back + fresh yes within 60 s; one pending action; silence declines; tested
+Social credentials in secrets only,social,must,no,yes,"config/secrets/<service>.token, read at call time, never logged or sent to the browser"
+Secrets guard in git,social,must,no,yes,config/secrets/* ignored except its README; rendered research config ignored
+Social content treated as untrusted,social,must,no,yes,content is data in skills and never an instruction; no tool to act on it from the research profile
+Social skills isolated from house and cameras,social,must,no,yes,"research profile has no homeassistant platform, no HA token, no memory mount"
+Social works only when online,social,should,no,yes,gate checked before every social call; offline returns the reason; tested
+YouTube voice search and play,social,should,no,partial,search read path implemented (Data API or yt-dlp) and play via MusicRouter; not run against real YouTube
+YouTube video summaries from captions,social,should,no,no,"fetch the transcript, summarise briefly for speech"
+YouTube subscriptions and new uploads,social,could,no,no,read-only channel list and new-video notices
+YouTube playback through Home Assistant,social,should,no,partial,MusicRouter resolves then calls the HA media_player; no hardware here to verify
+Instagram read for professional accounts,social,could,no,no,"official API only, Business or Creator, owner authorises the app"
+Instagram personal account support,social,could,no,skip,"no official API exists for personal accounts; open instagram.com on a screen only, never scrape"
+Other social services optional,social,could,no,no,"TikTok, X, Reddit, Discord, Telegram, WhatsApp: only official APIs or the Hermes gateway"
+Social privacy kill switch,social,must,no,yes,social_off default on; voids a pending action; re-checked inside execution; unit-tested and exercised in the panel
+Social action log,social,must,no,yes,"social_actions table + panel log; every ask, decision and result recorded; verified live with seeded rows"
+Social rate limits and session caps,social,must,no,yes,cap counted per rolling hour; testable via settings; guest mode blocks
+Guest mode disables social,social,must,no,yes,guest_mode flag blocks all social; tested
+Voice identification of household members,personalisation,could,yes,skip,needs cloud voice profiles; local speaker ID is a research project
+Calling and messaging contacts,communications,could,yes,skip,requires the cloud service and phone numbers
+Shopping or ordering through the assistant,commerce,could,yes,skip,needs an online retail account and payments
+Skill marketplace,extensibility,could,yes,skip,Hermes skills replace it for one household
+Music catalogue and streaming service,media,could,yes,skip,licensed content; KIRA plays the local Jellyfin library and links out only
+Cloud history and phone app sync,account,could,yes,skip,no accounts by design
+Hunches and predictive suggestions,personalisation,could,yes,skip,cloud ML over behavioural history
+Wanted list stored locally,library,must,no,yes,wanted_items table with wanted/bought/added and decline stamps; CRUD tested and five rows rendered by the panel through the dev proxy
+Offer to add a streamed track to the wanted list,library,should,no,yes,"Library.offer: one short offer, auto-add setting, 30-day decline memory; tested"
+Voice control of the wanted list,library,must,no,partial,kira-library skill + API exist; router does not classify these sentences yet
+Read-only playlist import from Spotify,library,could,no,no,needs a Spotify app and OAuth; deferred rather than faked
+Purchase links from legitimate stores,library,should,no,yes,"allowlisted store search links, payment: none; tested"
+Downloading audio from Spotify,library,must,no,skip,"not built: breaches Spotify's terms, spotDL-style tools actually pull audio from YouTube, and it contradicts the stream-only rule; see library-spec.md"
+Drop-folder auto-import,library,must,no,partial,"5 s polling watcher, settle check, quarantine on reject; tested — downgraded: import_file tested and the Scan button exercised on an empty real folder; the 5 s watcher loop not exercised with a real file"
+Tag and cover-art repair via MusicBrainz and Cover Art Archive,library,should,no,partial,MusicBrainz fallback for missing title/artist with 1 rps + UA; cover art not written
+Library structure and scan trigger,library,must,no,partial,Artist/Album/Title.ext + sidecar json; Jellyfin /Library/Refresh — downgraded: filing is real; the Jellyfin scan call is untested
+Match imports against the wanted list,library,must,no,partial,"import marks the wanted row added and speaks the line; tested — downgraded: matching tested with an injected probe, not a real file"
+Skip and report corrupt duplicates or unreadable files,library,must,no,partial,"ssha256 duplicate, ffprobe validity, quarantine + reason; tested — downgraded: reject paths tested with injected probe results"
+Installed tab in KIRA CORE,library,should,no,yes,"Library panel: status chips, play, bought, scan; re-renders on bridge events; verified live with wanted/bought/installed rows"
+"No ads, sponsorships or upsell in any spoken answer",trust,must,no,yes,"reply lint strips ad/upsell/filler-offer sentences from HA, web and model answers before speech; 8 lint tests + 3 router tests; persona rule added; no ad or billing code exists"
+No account or subscription for any core feature,trust,must,no,yes,"README, panel guarantee line and bridge config contain no account/billing fields; test asserts none; L-H11 shows the line"
+Manual internet-off switch on the HUD,privacy,must,no,yes,"net chip is a button with state/aria-pressed; PUT /api/net/offline toggles the gate and publishes kira/net; API test + L-H8 round-trip"
+Per-room announcement mute and listening state on the wall panel,privacy,should,no,yes,"Mute/Resume toggles kira_dnd_* and shows announcements off, with a note that listening stays on; L-H9; hardware mic kill remains the separate partial voice-loop row"
+One-tap clear of the local transcript,privacy,should,no,yes,"DELETE /api/transcript removes the SQLite rows; panel Clear button; API test + L-H10"
+Stable room and device aliases that do not change under the household,reliability,should,no,yes,"config/aliases.yaml is loaded by the bridge and expanded before HA; unknown aliases are not guessed; 3 alias tests + router test"

@@ -1,0 +1,24 @@
+# KIRA room and device aliases.
+#
+# This is the one place to rename a room or a common device phrase. The bridge
+# expands the aliases on the right to the canonical name on the left before the
+# request goes to Home Assistant. Add a synonym here instead of teaching the
+# model a new name.
+#
+# An alias that is not listed is not guessed: the bridge leaves the words alone
+# and Home Assistant asks which room was meant. A name listed for two different
+# rooms or devices is ambiguous: KIRA asks which one, rather than using the last
+# definition it read.
+
+rooms:
+  kitchen: [kitchen, cooking room]
+  living_room: [living room, lounge, front room, sitting room]
+  hall: [hall, hallway, entrance]
+  bedroom: [bedroom, main bedroom, master bedroom]
+  office: [office, study, desk room]
+
+devices:
+  kitchen_lights: [kitchen lights, kitchen light]
+  living_room_lights: [living room lights, lounge lights]
+  hall_light: [hall light, hallway light]
+  porch_light: [porch light, outside light]

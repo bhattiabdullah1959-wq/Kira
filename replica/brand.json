@@ -1,0 +1,5 @@
+{
+  "avoid": ["Alexa", "Amazon"],
+  "domains": ["alexa.amazon.com", "amazon.com"],
+  "colors": ["#00caff", "#1fb6ff", "#232f3e"]
+}

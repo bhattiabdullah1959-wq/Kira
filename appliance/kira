@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# kira — appliance helper, called by the systemd units.
+#
+#   kira prepare   create state, secrets, rendered configs and media directories.
+#                  Runs on every boot: the first boot creates, later boots
+#                  refresh what is derived from /etc/kira/.env. Idempotent.
+#   kira models    pull the brain and vision models, create the 64k brain
+#
+# models is a separate, resumable step on purpose: boot must not wait on 10 GB
+# of downloads.
+set -Eeuo pipefail
+
+KIRA=/usr/share/kira
+COMPOSE_FILE="$KIRA/compose/ai-box/docker-compose.yml"
+STATE=/var/lib/kira
+CONF=/etc/kira
+
+log()  { printf 'kira: %s\n' "$*"; }
+warn() { printf 'kira: %s\n' "$*" >&2; }
+die()  { printf 'kira: %s\n' "$*" >&2; exit 1; }
+
+# .env is read through the parser the image ships (appliance/env.sh, installed
+# at /usr/local/lib/kira/env.sh); see that file for why it is never sourced.
+. /usr/local/lib/kira/env.sh
+
+seed() { # seed DIR SOURCE — copy defaults once, never overwrite local edits
+  local dest="$1" src="$2"
+  mkdir -p "$dest"
+  if [ -z "$(ls -A "$dest" 2>/dev/null || true)" ]; then
+    cp -a "$src"/. "$dest"/
+    log "seeded $dest from $src"
+  fi
+}
+
+set_env() { # set_env KEY VALUE — replace or append, same shape as install-ai-box.sh
+  local key="$1" value="$2" tmp
+  tmp="$(mktemp)"
+  awk -v k="$key" -v v="$value" '
+    BEGIN { done = 0 }
+    $0 ~ "^"k"=" { print k"="v; done = 1; next }
+    { print }
+    END { if (!done) print k"="v }
+  ' "$CONF/.env" > "$tmp"
+  cat "$tmp" > "$CONF/.env"   # rewrite in place: compose and the symlinks point here
+  rm -f "$tmp"
+  chmod 0600 "$CONF/.env"
+}
+
+ensure_secret() { # ensure_secret KEY — generate once, never overwrite
+  [ -n "$(env_val "$1")" ] || { set_env "$1" "$(openssl rand -hex 24)"; log "generated $1"; }
+}
+
+prepare() {
+  install -d -m 0700 "$CONF" "$CONF/secrets" "$CONF/wakeword"
+  install -d -m 0755 "$STATE"
+
+  seed "$STATE/hermes"          "$KIRA/defaults/hermes"
+  seed "$STATE/hermes-research" "$KIRA/defaults/hermes-research"
+  seed "$STATE/frigate"         "$KIRA/defaults/frigate"
+
+  if [ ! -s "$CONF/aliases.yaml" ]; then
+    install -m 0644 "$KIRA/defaults/aliases.yaml" "$CONF/aliases.yaml"
+    log "seeded $CONF/aliases.yaml"
+  fi
+
+  if [ ! -s "$CONF/.env" ]; then
+    install -m 0600 "$KIRA/defaults/.env.example" "$CONF/.env"
+    log "created $CONF/.env from the example"
+  fi
+  chmod 0600 "$CONF/.env"
+
+  ensure_secret KIRA_TOKEN
+  ensure_secret KIRA_HERMES_KEY
+  ensure_secret KIRA_RESEARCH_KEY
+  ensure_secret SEARXNG_SECRET
+
+  local ha_host puid pgid media
+  ha_host="$(env_val HA_HOST)";        ha_host="${ha_host:-192.168.1.10}"
+  puid="$(env_val PUID)";              puid="${puid:-1000}"
+  pgid="$(env_val PGID)";              pgid="${pgid:-1000}"
+  media="$(env_val KIRA_MEDIA_ROOT)";  media="${media:-/srv/media}"
+
+  # Hermes reads the HA token from its own home directory, exactly like the
+  # installer's config/hermes/.env. Written from the current .env every boot, so
+  # adding HASS_TOKEN later takes effect on the next boot.
+  {
+    printf 'HASS_TOKEN=%s\n' "$(env_val HASS_TOKEN)"
+    printf 'HASS_URL=http://%s:8123\n' "$ha_host"
+    printf 'API_SERVER_ENABLED=true\n'
+    printf 'API_SERVER_HOST=0.0.0.0\n'
+    printf 'API_SERVER_PORT=8642\n'
+    printf 'API_SERVER_KEY=%s\n' "$(env_val KIRA_HERMES_KEY)"
+    printf 'API_SERVER_MODEL_NAME=kira\n'
+    printf 'HERMES_API_TIMEOUT=1800\n'
+    printf 'HERMES_STREAM_READ_TIMEOUT=1800\n'
+  } > "$STATE/hermes/.env"
+  chmod 0600 "$STATE/hermes/.env"
+
+  # envsubst reads these from the environment, so only the four template values
+  # are exported rather than the whole .env.
+  local profile tmpl
+  for profile in hermes hermes-research; do
+    tmpl="$STATE/$profile/config.yaml.tmpl"
+    [ -f "$tmpl" ] || continue
+    OLLAMA_BASE_URL="$(env_val OLLAMA_BASE_URL)" \
+    KIRA_BRAIN_MODEL="$(env_val KIRA_BRAIN_MODEL)" \
+    KIRA_VISION_MODEL="$(env_val KIRA_VISION_MODEL)" \
+    HA_HOST="$ha_host" \
+      envsubst '${OLLAMA_BASE_URL} ${KIRA_BRAIN_MODEL} ${KIRA_VISION_MODEL} ${HA_HOST}' \
+      < "$tmpl" > "$STATE/$profile/config.yaml"
+    chmod 0600 "$STATE/$profile/config.yaml"
+  done
+
+  # Compose mounts these read-write, and the containers run as PUID/PGID (1000
+  # by default). Root-owned seeded files would lock Hermes out of its own home.
+  chown -R "$puid:$pgid" "$STATE/hermes" "$STATE/hermes-research" "$STATE/frigate" 2>/dev/null \
+    || warn "could not chown $STATE to $puid:$pgid"
+
+  # Without the label SELinux denies those writes. The media disk is the
+  # operator's own mount and is left alone on purpose — see the manual steps in
+  # docs/appliance-decision.md.
+  if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+    chcon -R -t container_file_t "$STATE" "$CONF" 2>/dev/null \
+      || warn "could not relabel $STATE and $CONF for SELinux"
+  fi
+
+  # Media directories belong on the 4 TB disk. Creating them on the root
+  # filesystem would quietly fill the NVMe with Frigate clips, so an unmounted
+  # disk is a warning here, never a mkdir.
+  if mountpoint -q "$media"; then
+    install -d -m 0755 "$media"/frigate "$media"/music "$media"/drop "$media"/movies
+    # Not recursive: recordings can be terabytes and already belong to whichever
+    # container wrote them.
+    chown "$puid:$pgid" "$media"/frigate "$media"/music "$media"/drop "$media"/movies 2>/dev/null \
+      || warn "could not chown the directories under $media"
+    log "$media ready: frigate, music, drop, movies"
+  else
+    warn "$media is not a mount point; kira.service will not start until it is"
+  fi
+  if [ "$media" != "/srv/media" ]; then
+    warn "KIRA_MEDIA_ROOT=$media, but kira.service requires /srv/media (RequiresMountsFor)"
+  fi
+
+  # The image ships the example values, so an untouched .env cannot reach a
+  # house. Say so once per boot instead of failing silently later.
+  if [ "$ha_host" = "192.168.1.10" ]; then
+    warn "HA_HOST is still the example value; edit $CONF/.env, then: systemctl restart kira-prepare kira"
+  fi
+
+  log "prepared — HASS_TOKEN still has to be added to $CONF/.env"
+}
+
+models() {
+  [ -s "$CONF/.env" ] || die "$CONF/.env is missing; run: kira prepare"
+  local compose=(docker compose -f "$COMPOSE_FILE")
+  local brain vision
+  brain="$(env_val KIRA_BRAIN_MODEL)";  brain="${brain:-hermes3:8b-64k}"
+  vision="$(env_val KIRA_VISION_MODEL)"; vision="${vision:-qwen2.5vl:7b}"
+
+  "${compose[@]}" up -d ollama
+
+  log "pulling ${brain%%:*}"
+  "${compose[@]}" exec -T ollama ollama pull "${brain%%:*}"
+  log "creating $brain with num_ctx from config/ollama/Modelfile"
+  "${compose[@]}" exec -T ollama ollama create "$brain" -f /kira/Modelfile
+
+  log "pulling $vision"
+  "${compose[@]}" exec -T ollama ollama pull "$vision" \
+    || warn "vision model pull failed; camera descriptions stay unavailable"
+
+  "${compose[@]}" exec -T ollama curl -fsS http://127.0.0.1:11434/api/generate \
+    -d "{\"model\":\"$brain\",\"keep_alive\":\"24h\"}" >/dev/null \
+    || warn "warm-up request failed; the first answer after boot will be slow"
+
+  log "models ready: $brain, $vision"
+  log "verify with: docker exec kira-ollama ollama ps   (CONTEXT must read 65536)"
+}
+
+case "${1:-}" in
+  prepare) prepare ;;
+  models)  models ;;
+  *) die "usage: kira {prepare|models}" ;;
+esac

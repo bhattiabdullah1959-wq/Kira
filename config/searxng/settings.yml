@@ -1,0 +1,39 @@
+# KIRA — SearXNG settings.
+#
+# One job: answer JSON queries from the bridge, on the house network, with no
+# analytics and no public exposure. The secret comes from SEARXNG_SECRET.
+#
+# Docs: https://docs.searxng.org/admin/settings/settings.html
+use_default_settings: true
+
+general:
+  instance_name: "KIRA search"
+  enable_metrics: false
+
+server:
+  secret_key: "SEARXNG_SECRET_PLACEHOLDER"
+  base_url: "http://searxng:8080/"
+  limiter: false          # LAN-only, single household; the bridge rate-limits
+  image_proxy: false
+  method: "GET"
+
+search:
+  safe_search: 1
+  autocomplete: ""
+  default_lang: "en"
+  # The bridge asks for JSON; without this SearXNG refuses the format.
+  formats:
+    - html
+    - json
+
+ui:
+  static_use_hash: true
+  default_locale: "en"
+  query_in_title: false
+
+# Keep results text-only and small: the reader fetches the pages themselves.
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 8.0
+  pool_connections: 20
+  pool_maxsize: 10

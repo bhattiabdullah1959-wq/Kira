@@ -1,0 +1,14 @@
+[Unit]
+Description=KIRA models: pull brain + vision, create the 64k brain
+Requires=kira.service
+After=kira.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kira models
+# Several GB over the household's connection; this is not a boot-path unit.
+TimeoutStartSec=7200
+
+# No [Install] section on purpose: started explicitly with
+# `systemctl start kira-models`. It stays inactive after a run rather than
+# RemainAfterExit so a failed pull is resumed by starting it again.

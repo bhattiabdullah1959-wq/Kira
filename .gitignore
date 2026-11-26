@@ -1,0 +1,40 @@
+# secrets and local state
+.env
+.env.*
+!.env.example
+!**/.env.example
+data/
+config/hermes/config.yaml
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.sqlite3
+*.db
+.pytest_cache/
+
+# node / dashboard
+node_modules/
+dist/
+.vite/
+kira-core/test-results/
+kira-core/playwright-report/
+replica/clone-screens/
+replica/diffs/
+
+# wake word models are large binaries, fetched or trained locally
+config/wakeword/*.tflite
+
+# appliance build output (qcow2, loopback images, BIB manifests)
+appliance/output/
+
+# os
+.DS_Store
+Thumbs.db
+
+# rendered research profile and per-service social secrets
+config/hermes-research/config.yaml
+config/secrets/*
+!config/secrets/README.md

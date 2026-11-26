@@ -1,0 +1,16 @@
+# Build context for the appliance image (repo root). Keep it to what the
+# Containerfile copies: appliance/, compose/ai-box/, config/, .env.example, and
+# the two build contexts compose needs on the box (bridge/, kira-core/).
+.git
+node_modules
+**/node_modules
+**/dist
+**/test-results
+**/playwright-report
+replica
+docs
+data
+appliance/output
+compose/ha-box
+install-ai-box.sh
+install-ha-box.sh

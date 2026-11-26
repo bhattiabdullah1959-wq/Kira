@@ -1,0 +1,100 @@
+# KIRA — HA box (OptiPlex 7020 SFF)
+#
+# READ THIS FIRST
+# ---------------
+# The planned HA box runs **Home Assistant OS**, which is an appliance: you do
+# not run `docker compose` on it and you cannot edit `/config` freely from a
+# shell. On HA OS, install the same services as **add-ons**:
+#
+#   Settings -> Add-ons -> Add-on store
+#     - Mosquitto broker            (MQTT, needed by Frigate and Z2M)
+#     - Jellyfin server             (the home theatre library)
+#     - Z-Wave JS / Zigbee is NOT an add-on: ZHA is built into HA, and the
+#       Sonoff dongle is claimed from Settings -> Devices & services.
+#     - Optional, if you would rather not put them on the AI box:
+#       Whisper, Piper, openWakeWord (community add-ons with the same Wyoming
+#       services the AI box runs in compose/ai-box).
+#
+# See docs/ha-box.md for the exact add-on order and the token you need.
+#
+# This file is the **Debian/Docker variant**: for a box that runs plain Debian
+# with Home Assistant Container + Jellyfin + Mosquitto instead of HA OS. It is
+# provided so the "everything in Docker on Linux where possible" requirement
+# holds for people who do not want a locked appliance. Do not run both.
+#
+#   cd compose/ha-box && docker compose up -d
+
+name: kira-ha
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  # Home Assistant Container. On HA OS this is the operating system itself.
+  homeassistant:
+    <<: *restart
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: kira-homeassistant
+    network_mode: host
+    volumes:
+      - ../../config/homeassistant:/config
+      - /etc/localtime:/etc/localtime:ro
+      - /run/dbus:/run/dbus:ro
+    environment:
+      TZ: "${TZ:-UTC}"
+    # Zigbee dongle (Sonoff Zigbee 3.0 USB dongle). Uncomment on this variant:
+    # devices:
+    #   - /dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_0001-if00-port0
+
+  mosquitto:
+    <<: *restart
+    image: eclipse-mosquitto:2
+    container_name: kira-mosquitto
+    ports:
+      - "1883:1883"
+    volumes:
+      - ../../config/mosquitto:/mosquitto/config:ro
+      - mosquitto-data:/mosquitto/data
+      - mosquitto-log:/mosquitto/log
+
+  jellyfin:
+    <<: *restart
+    image: lscr.io/linuxserver/jellyfin:latest
+    container_name: kira-jellyfin
+    ports:
+      - "8096:8096"
+      - "8920:8920"
+      - "7359:7359/udp"
+      - "1900:1900/udp"
+    environment:
+      PUID: "${PUID:-1000}"
+      PGID: "${PGID:-1000}"
+      TZ: "${TZ:-UTC}"
+    volumes:
+      - jellyfin-config:/config
+      - ${MEDIA_PATH:-/srv/media}:/data/media:ro
+    # Hardware transcoding on the OptiPlex iGPU (VAAPI):
+    # devices:
+    #   - /dev/dri
+
+  # Optional: a Minecraft server on the same box. Off by default.
+  # minecraft:
+  #   <<: *restart
+  #   image: itzg/minecraft-server:latest
+  #   container_name: kira-minecraft
+  #   ports: ["25565:25565"]
+  #   environment:
+  #     EULA: "TRUE"
+  #     MEMORY: "3G"
+  #   volumes:
+  #     - minecraft-data:/data
+
+volumes:
+  mosquitto-data:
+  mosquitto-log:
+  jellyfin-config:
+  minecraft-data:
+
+networks:
+  default:
+    name: kira-ha

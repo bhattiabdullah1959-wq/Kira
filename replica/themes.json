@@ -1,0 +1,207 @@
+{
+  "_about": "Themes for reviews of a voice assistant and its companion app. Patterns are Python regexes matched case-insensitively. Edit freely; the category's own words are ads, 'by the way', Alexa+, wake word, app, routines.",
+  "request_patterns": [
+    "\\bi wish\\b",
+    "\\bplease add\\b",
+    "\\bwould be (nice|great|good|helpful)\\b",
+    "\\bwould love\\b",
+    "\\bneeds? (a|an|the|to|more)\\b",
+    "\\bno way to\\b",
+    "\\bthere'?s no (way|option)\\b",
+    "\\b(give|allow) (us|me|customers) (the ability|a way|an option)\\b",
+    "\\b(can'?t|cannot|unable to) (even )?(turn off|disable|shut off|change|choose|set)\\b",
+    "\\b(missing|lacks|lacking)\\b",
+    "\\bwhy (can'?t|isn'?t|doesn'?t|do)\\b",
+    "\\bif only\\b"
+  ],
+  "themes": [
+    {
+      "id": "ads",
+      "label": "Ads, sales pitches and 'by the way'",
+      "kind": "complaint",
+      "patterns": [
+        "\\bads?\\b",
+        "\\badvert",
+        "\\bcommercials?\\b",
+        "\\bsales? pitch",
+        "\\bby the way\\b",
+        "\\bsuggestions?\\b",
+        "\\bpromoted\\b",
+        "\\bsell(ing)? (you|me)\\b",
+        "\\btrying to sell\\b"
+      ]
+    },
+    {
+      "id": "subscription",
+      "label": "Subscriptions and upgrade pressure",
+      "kind": "complaint",
+      "patterns": [
+        "\\bsubscription",
+        "\\balexa\\+",
+        "\\bpremium\\b",
+        "\\bpro plan\\b",
+        "\\bupgrade\\b",
+        "\\bpaywall",
+        "\\bpay (for|extra|\\$)",
+        "\\bprime\\b",
+        "\\bforced? to (pay|upgrade)"
+      ]
+    },
+    {
+      "id": "privacy",
+      "label": "Privacy, microphones and trust",
+      "kind": "complaint",
+      "patterns": [
+        "\\bprivacy\\b",
+        "\\beavesdrop",
+        "\\bcreepy\\b",
+        "\\brecording",
+        "\\blistening\\b",
+        "\\bmicrophone",
+        "\\bwake word\\b",
+        "\\bsharing (that|my|your) (same|data|conversations)",
+        "\\bsell(s|ing)? (my )?data\\b",
+        "\\bunder a microscope\\b",
+        "\\breports? to amazon\\b"
+      ]
+    },
+    {
+      "id": "chattiness",
+      "label": "Too talkative and over-eager",
+      "kind": "complaint",
+      "patterns": [
+        "\\btoo talkative\\b",
+        "\\btalks? too much\\b",
+        "\\blong.?winded\\b",
+        "\\bchatty\\b",
+        "\\bpersonality\\b",
+        "\\bover.?eager\\b",
+        "\\bfollow.?up\\b",
+        "\\bkeeps? talking\\b",
+        "\\bunnecessary\\b",
+        "\\bintrusive\\b",
+        "\\binterrupts?\\b"
+      ]
+    },
+    {
+      "id": "understanding",
+      "label": "Mishears, ignores or does not understand",
+      "kind": "complaint",
+      "patterns": [
+        "\\bunderstand",
+        "\\bmishear",
+        "\\bhear me\\b",
+        "\\brecogni[sz]e (my|her|the) voice\\b",
+        "\\bpick(s|ed)? up\\b",
+        "\\bsay it again\\b",
+        "\\baccent\\b",
+        "\\brespond when we say nothing\\b",
+        "\\bdoesn'?t pick up\\b"
+      ]
+    },
+    {
+      "id": "answers",
+      "label": "Wrong, made-up or unhelpful answers",
+      "kind": "complaint",
+      "patterns": [
+        "\\bmade (things|it) up\\b",
+        "\\bhallucinat",
+        "\\bincorrect\\b",
+        "\\bwrong answer\\b",
+        "\\b(can'?t|cannot|won'?t) (answer|help|tell)\\b",
+        "\\bdoesn'?t know\\b",
+        "\\bno idea\\b",
+        "\\bnot helpful\\b",
+        "\\buseless\\b",
+        "\\bbreaking news\\b"
+      ]
+    },
+    {
+      "id": "reliability",
+      "label": "Breaks, drops or goes offline",
+      "kind": "complaint",
+      "patterns": [
+        "\\b(doesn'?t|does not|didn'?t) work",
+        "\\bnot working\\b",
+        "\\bstopped working\\b",
+        "\\bbroken\\b",
+        "\\bunresponsive\\b",
+        "\\bunreliable\\b",
+        "\\binconsistent\\b",
+        "\\bglitch",
+        "\\bbugs?\\b",
+        "\\bcrash",
+        "\\bfreez",
+        "\\boffline\\b",
+        "\\bdisconnect",
+        "\\blosing connectivity\\b",
+        "\\bwifi\\b",
+        "\\breset the whole system\\b",
+        "\\btakes? (forever|20 mins|30 seconds)\\b",
+        "\\bslow\\b",
+        "\\blag"
+      ]
+    },
+    {
+      "id": "setup",
+      "label": "Setup, menus and app dependency",
+      "kind": "complaint",
+      "patterns": [
+        "\\bset ?up\\b",
+        "\\bconfigur",
+        "\\bthe app\\b",
+        "\\bthis app\\b",
+        "\\bapp (is|has|failed|keeps|getting)\\b",
+        "\\baccount\\b",
+        "\\blog ?in\\b",
+        "\\bskills?\\b",
+        "\\bmenu\\b",
+        "\\binterface\\b",
+        "\\bthird.?party\\b",
+        "\\b3rd party\\b"
+      ]
+    },
+    {
+      "id": "control",
+      "label": "Routines, lights and timers fail",
+      "kind": "complaint",
+      "patterns": [
+        "\\b(?:routines?|automations?|groups?|lights?|timers?|alarms?|thermostats?|switches?|volume|speaker pairings?)\\b[^.!?\\n]{0,90}\\b(?:fail(?:s|ed|ing)?|broke(?:n)?|break(?:s|ing)?|stop(?:s|ped|ping)?|inconsisten\\w*|wrong|disappear\\w*|delet\\w*|forget\\w*|forgot|(?:didn'?t|doesn'?t|don'?t|won'?t) work|can'?t|cannot|unable|not work\\w*|no longer|mess(?:y)?|difficult|hard|problem|issue\\w*|glitch\\w*|reset|unresponsive|misfire\\w*|dead|died|stuck)\\b",
+        "\\b(?:fail(?:s|ed|ing)?|broke(?:n)?|break(?:s|ing)?|stop(?:s|ped|ping)?|inconsisten\\w*|wrong|disappear\\w*|delet\\w*|forget\\w*|forgot|(?:didn'?t|doesn'?t|don'?t|won'?t) work|can'?t|cannot|unable|not work\\w*|no longer|mess(?:y)?|difficult|hard|problem|issue\\w*|glitch\\w*|reset|unresponsive|misfire\\w*|dead|died|stuck)\\b[^.!?\\n]{0,90}\\b(?:routines?|automations?|groups?|lights?|timers?|alarms?|thermostats?|switches?|volume|speaker pairings?)\\b",
+        "\\bdevices?\\b[^.!?\\n]{0,40}\\b(?:not|aren'?t) (?:responding|working|connecting)\\b"
+      ]
+    },
+    {
+      "id": "music",
+      "label": "Music, audiobooks and playback",
+      "kind": "complaint",
+      "patterns": [
+        "\\bspotify\\b",
+        "\\bplaylist",
+        "\\bmusic\\b",
+        "\\bsongs?\\b",
+        "\\baudiobook",
+        "\\baudible\\b",
+        "\\bkindle\\b",
+        "\\bradio station\\b",
+        "\\bpodcast"
+      ]
+    },
+    {
+      "id": "churn",
+      "label": "Replacing, unplugging or cancelling",
+      "kind": "complaint",
+      "patterns": [
+        "\\bswitch(ed|ing)? (back|from|to)\\b",
+        "\\breplac(e|ed|ing)\\b",
+        "\\bunplug",
+        "\\bget rid of\\b",
+        "\\bde-alexa",
+        "\\be-waste\\b",
+        "\\bdrop alexa\\b",
+        "\\bcancel(l?ing|led)?\\b",
+        "\\bhome assistant\\b"
+      ]
+    }
+  ]
+}

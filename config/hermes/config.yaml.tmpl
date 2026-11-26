@@ -1,0 +1,62 @@
+# KIRA — Hermes Agent config template.
+#
+# install-ai-box.sh (or scripts/render-hermes-config.sh) renders this into
+# config/hermes/config.yaml, substituting:
+#   ${OLLAMA_BASE_URL}  ${KIRA_BRAIN_MODEL}  ${KIRA_VISION_MODEL}  ${HA_HOST}
+#
+# config.yaml is gitignored. Edit the template, not the rendered file, or your
+# change is lost on the next install.
+#
+# Docs this follows:
+#   https://hermes-agent.nousresearch.com/docs/guides/local-ollama-setup
+#   https://hermes-agent.nousresearch.com/docs/user-guide/messaging/homeassistant
+#   https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server
+
+model:
+  provider: "custom"
+  # The one variable that moves the brain. Point it at the laptop/eGPU and
+  # restart the gateway, and KIRA thinks on the other machine.
+  base_url: "${OLLAMA_BASE_URL}"
+  default: "${KIRA_BRAIN_MODEL}"
+  # Ollama ignores the key; Hermes requires the field to be present.
+  api_key: "no-key"
+
+providers:
+  # Keeps `hermes chat --provider ollama` working as well as the default model.
+  ollama:
+    base_url: "${OLLAMA_BASE_URL}"
+
+# The KIRA bridge is an OpenAI-compatible client of this server, and Home
+# Assistant's conversation integration is a client of the bridge.
+gateway:
+  api_server:
+    enabled: true
+    host: "0.0.0.0"
+    port: 8642
+    model_name: "kira"
+    # key comes from API_SERVER_KEY in config/hermes/.env — never put it here.
+
+platforms:
+  homeassistant:
+    enabled: true
+    extra:
+      url: "http://${HA_HOST}:8123"
+      # No events by default in Hermes. We only want the ones worth a thought:
+      # doors/windows, alarm, and presence. Lights changing are noise.
+      watch_domains:
+        - binary_sensor
+        - alarm_control_panel
+      ignore_entities:
+        - sensor.uptime
+        - sensor.cpu_usage
+        - sensor.memory_usage
+        - sensor.disk_usage
+      cooldown_seconds: 60
+
+# Persona lives in SOUL.md next to this file (Hermes loads it as a context
+# file). Skills live in skills/. Both survive `hermes update`.
+
+security:
+  # Allows the homeassistant plugin to be installed from the catalog on first
+  # start if `hermes plugins install homeassistant` has not been run yet.
+  allow_lazy_installs: true

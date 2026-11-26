@@ -1,0 +1,214 @@
+# KIRA — helpers, bridge wiring, announcements.
+#
+# Everything here is loaded through `packages: !include_dir_named packages`
+# from configuration.yaml. Entity IDs are what the Hermes skills and the
+# dashboard refer to; rename them and rename them in the skills too.
+
+# ---------------------------------------------------------------- the brain
+input_select:
+  kira_brain:
+    name: KIRA brain
+    options:
+      - local
+      - remote
+      - paused
+    icon: mdi:brain
+
+input_boolean:
+  kira_quiet_hours:
+    name: KIRA quiet hours
+    icon: mdi:weather-night
+  kira_dnd_kitchen:
+    name: Kitchen announcements muted
+    icon: mdi:bullhorn-outline
+  kira_dnd_living_room:
+    name: Living room announcements muted
+    icon: mdi:bullhorn-outline
+  kira_dnd_hall:
+    name: Hall announcements muted
+    icon: mdi:bullhorn-outline
+  kira_dnd_bedroom:
+    name: Bedroom announcements muted
+    icon: mdi:bullhorn-outline
+  kira_dnd_office:
+    name: Office announcements muted
+    icon: mdi:bullhorn-outline
+  kira_alarm_enabled:
+    name: KIRA alarm enabled
+    icon: mdi:alarm
+
+input_datetime:
+  kira_alarm_weekday:
+    name: KIRA weekday alarm
+    has_date: false
+    has_time: true
+    icon: mdi:alarm
+  kira_alarm_weekend:
+    name: KIRA weekend alarm
+    has_date: false
+    has_time: true
+    icon: mdi:alarm
+
+# ---------------------------------------------------------------- the bridge
+rest_command:
+  # Dashboard text command (not used by HA itself; handy for testing).
+  kira_command:
+    url: "http://192.168.1.20:8787/api/command"
+    method: POST
+    headers:
+      Authorization: !secret kira_bridge_auth
+      Content-Type: application/json
+    payload: '{"text": "{{ text }}", "satellite_id": "{{ satellite | default(''dashboard'') }}"}'
+
+  # Flip the brain between local / remote / paused. Called by the script below
+  # so HA and the bridge never disagree.
+  kira_set_brain:
+    url: "http://192.168.1.20:8787/api/brain"
+    method: PUT
+    headers:
+      Authorization: !secret kira_bridge_auth
+      Content-Type: application/json
+    payload: '{"mode": "{{ mode }}", "endpoint": "{{ endpoint | default('''') }}"}'
+
+  # Ask the bridge to describe a snapshot and speak it. Used by the intruder
+  # automation and by script.kira_check_camera.
+  kira_intruder:
+    url: "http://192.168.1.20:8787/api/intruder"
+    method: POST
+    headers:
+      Authorization: !secret kira_bridge_auth
+      Content-Type: application/json
+    payload: >-
+      {"camera": "{{ camera }}",
+       "event_id": "{{ event_id | default('') }}",
+       "score": {{ score | default(0) }},
+       "zones": {{ zones | default('[]') }},
+       "snapshot_url": "{{ snapshot_url | default('') }}",
+       "speak": {{ speak | default(true) | lower }}}
+
+# ---------------------------------------------------------------- sensors
+template:
+  - sensor:
+      - name: KIRA last camera event
+        unique_id: kira_last_camera_event
+        icon: mdi:cctv
+        state: "{{ states('sensor.kira_last_camera_event_raw') | default('none', true) }}"
+        attributes:
+          camera: "{{ state_attr('sensor.kira_last_camera_event_raw', 'camera') }}"
+          description: "{{ state_attr('sensor.kira_last_camera_event_raw', 'description') }}"
+          at: "{{ state_attr('sensor.kira_last_camera_event_raw', 'at') }}"
+      - name: KIRA brain endpoint
+        unique_id: kira_brain_endpoint
+        icon: mdi:lan-connect
+        state: "{{ states('input_select.kira_brain') }}"
+        attributes:
+          note: "The actual endpoint lives in the bridge; this mirrors the switch."
+
+# Written by the intruder automation and by the bridge callback. Kept as a
+# separate raw sensor so the template above stays readable.
+mqtt:
+  sensor:
+    - name: KIRA last camera event raw
+      unique_id: kira_last_camera_event_raw
+      state_topic: "kira/events/last"
+      value_template: "{{ value_json.description | default('none') }}"
+      json_attributes_topic: "kira/events/last"
+      icon: mdi:cctv
+
+# ---------------------------------------------------------------- scripts
+script:
+  # One way to speak to the house. Everything (intruder alert, timer chime,
+  # announcement) goes through this so quiet hours and muting are enforced once.
+  kira_announce:
+    alias: KIRA announce
+    mode: queued
+    max: 10
+    fields:
+      message:
+        description: Sentence to speak.
+        example: Dinner is ready.
+        required: true
+      target:
+        description: Satellite entity, area name, or "all".
+        example: assist_satellite.kira_kitchen
+        default: all
+      force:
+        description: Speak even during quiet hours (camera alert, alarm).
+        example: false
+        default: false
+    sequence:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ not force and is_state('input_boolean.kira_quiet_hours', 'on') }}
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: KIRA announcement (quiet hours)
+                  message: "{{ message }}"
+              - stop: "Quiet hours: queued instead of spoken"
+      - action: script.kira_announce_go
+        data:
+          message: "{{ message }}"
+          target: "{{ target }}"
+
+  kira_announce_go:
+    alias: KIRA announce (unchecked)
+    mode: queued
+    max: 10
+    fields:
+      message:
+        required: true
+      target:
+        default: all
+    sequence:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ target == 'all' }}"
+            sequence:
+              - repeat:
+                  for_each: >-
+                    {{ states.assist_satellite
+                       | selectattr('state', 'ne', 'unavailable')
+                       | map(attribute='entity_id') | list }}
+                  sequence:
+                    - action: assist_satellite.announce
+                      target:
+                        entity_id: "{{ repeat.item }}"
+                      data:
+                        message: "{{ message }}"
+        default:
+          - action: assist_satellite.announce
+            target:
+              entity_id: "{{ target }}"
+            data:
+              message: "{{ message }}"
+
+  kira_set_brain:
+    alias: KIRA set brain
+    fields:
+      mode:
+        description: local, remote or paused.
+        example: local
+      endpoint:
+        description: Optional Ollama base URL for remote mode.
+        default: ""
+    sequence:
+      - action: rest_command.kira_set_brain
+        data:
+          mode: "{{ mode }}"
+          endpoint: "{{ endpoint }}"
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.kira_brain
+        data:
+          option: "{{ mode }}"
+      - action: script.kira_announce
+        data:
+          message: >-
+            {% if mode == 'paused' %}Thinking is paused.
+            {% elif mode == 'remote' %}Using the other brain.
+            {% else %}Back on the house brain.{% endif %}
+          target: all

@@ -1,0 +1,281 @@
+/**
+ * KIRA CORE entry point.
+ *
+ * Boot order matters: pick a backend (live if configured, mock otherwise),
+ * paint once, then run the boot animation over the top. A wall panel that shows
+ * a boot screen over an empty grid for six seconds is worse than one that is
+ * already showing real state when the animation lifts.
+ */
+
+import './styles/app.css';
+
+import { loadConfig, lowPowerRequested, type KiraConfig } from './config';
+import { Layers } from './layers';
+import { LiveBackend } from './live';
+import { MockBackend } from './mock';
+import { Orb } from './orb';
+import { SoundKit } from './sound';
+import { Hud } from './ui';
+import type { Backend, CameraEvent, OrbState } from './types';
+
+const BOOT_LINES = [
+  'mount /dev/kira .......... ok',
+  'wyoming bus .............. 4 services',
+  'home assistant ........... linked',
+  'hermes agent ............. hermes3:8b-64k',
+  'frigate .................. 2 cameras',
+  'voice pipeline ........... ready',
+  'privacy .................. local only',
+];
+
+const delay = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+let config: KiraConfig | null = null;
+
+async function animatedBoot(sound: SoundKit): Promise<void> {
+  const overlay = document.getElementById('boot');
+  const log = document.getElementById('boot-log');
+  const bar = document.getElementById('boot-bar');
+  const status = document.getElementById('boot-status');
+  const skip = document.getElementById('boot-skip');
+  if (!overlay || !log || !bar || !status || !skip) return;
+
+  let skipped = false;
+  skip.addEventListener('click', () => {
+    skipped = true;
+  }, { once: true });
+
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  for (let index = 0; index < BOOT_LINES.length; index += 1) {
+    if (skipped) break;
+    await delay(reduced ? 20 : index === 0 ? 140 : 230);
+    log.insertAdjacentHTML('beforeend', `<span>${BOOT_LINES[index]}</span>`);
+    bar.style.width = `${Math.round(((index + 1) / BOOT_LINES.length) * 100)}%`;
+    if (index === 2) sound.play('boot');
+  }
+
+  status.textContent = 'KIRA CORE ONLINE';
+  if (!skipped) {
+    log.insertAdjacentHTML('beforeend', '<span>KIRA CORE ONLINE</span>');
+    await delay(reduced ? 20 : 620);
+  }
+  overlay.classList.add('boot--done');
+  window.setTimeout(() => {
+    overlay.hidden = true;
+  }, reduced ? 20 : 700);
+}
+
+async function chooseBackend(cfg: KiraConfig): Promise<{ backend: Backend; degraded: boolean }> {
+  if (cfg.mock) return { backend: new MockBackend(), degraded: false };
+  const live = new LiveBackend(cfg);
+  try {
+    await live.connect();
+    return { backend: live, degraded: false };
+  } catch (error) {
+    console.error('[kira] live connection failed, falling back to mock data', error);
+    return { backend: new MockBackend(), degraded: true };
+  }
+}
+
+async function start(): Promise<void> {
+  config = await loadConfig();
+  const lowPower = lowPowerRequested(config);
+
+  document.documentElement.dataset.power = lowPower ? 'low' : 'high';
+
+  const sound = new SoundKit();
+  const orbHost = document.getElementById('orb-canvas');
+  const orbFallback = document.getElementById('orb-fallback');
+  const orb = orbHost && orbFallback ? new Orb(orbHost, orbFallback) : null;
+  orb?.setLowPower(lowPower);
+
+  const { backend, degraded } = await chooseBackend(config);
+  const hud = new Hud(backend, config, (domain, service, data) =>
+    backend.callService(domain, service, data),
+  );
+  if (degraded) {
+    backend.transcript.push({
+      role: 'system',
+      text: 'Home Assistant is not reachable from this panel. Showing mock data until it is.',
+    });
+  }
+  hud.renderAll();
+  hud.toggleSoundLabel(sound.isMuted);
+  hud.setLink(false, backend.mock);
+
+  // Optional layers add their own panels and chips. They fail quietly: with no
+  // bridge, the house panel is exactly what it was before.
+  new Layers(backend, config).init();
+
+  // --------------------------------------------------------------- orb states
+  let orbTimer: number | null = null;
+  let lastAlert: (CameraEvent & { spoken?: string }) | null = null;
+
+  const setOrb = (state: OrbState, holdMs?: number): void => {
+    if (orbTimer !== null) window.clearTimeout(orbTimer);
+    orbTimer = null;
+    orb?.setState(state);
+    hud.setOrb(state);
+    if (holdMs) {
+      orbTimer = window.setTimeout(() => {
+        orb?.setState('idle');
+        hud.setOrb('idle');
+      }, holdMs);
+    }
+  };
+
+  /** Shows the intruder alert. Also reachable from a test via window event. */
+  const showCameraAlert = (alert: CameraEvent, spoken?: string): void => {
+    lastAlert = { ...alert, spoken };
+    sound.play('alert');
+    setOrb('alert');
+    hud.showAlert(alert, spoken);
+    hud.renderCameras();
+    orb?.setState('alert');
+  };
+
+  backend.on((event) => {
+    switch (event.type) {
+      case 'states':
+        hud.renderStates();
+        break;
+      case 'status':
+        hud.renderStatus();
+        break;
+      case 'transcript':
+        hud.renderTranscript();
+        break;
+      case 'link':
+        hud.setLink(event.connected, event.mock);
+        break;
+      case 'orb':
+        if (Number.isFinite(event.level ?? NaN)) orb?.setLevel(Number(event.level));
+        setOrb(event.state, event.state === 'speaking' ? 4200 : event.state === 'thinking' ? 25_000 : undefined);
+        if (event.state === 'wake') {
+          sound.play('wake');
+          window.setTimeout(() => setOrb('listening'), 1400);
+        }
+        break;
+      case 'alert':
+        showCameraAlert(event.event, event.spoken);
+        break;
+      default:
+        break;
+    }
+  });
+
+  if (backend.mock) await backend.connect();
+
+  // ------------------------------------------------------------------ polling
+  window.setInterval(() => hud.tick(), 1000);
+  window.setInterval(() => hud.renderCameras(), 10_000);
+
+  // ---------------------------------------------------------------- composer
+  const form = document.getElementById('composer') as HTMLFormElement | null;
+  const input = document.getElementById('command') as HTMLInputElement | null;
+  const send = document.getElementById('send') as HTMLButtonElement | null;
+  const status = document.getElementById('composer-status');
+
+  form?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const text = input?.value.trim() ?? '';
+    if (!text) return;
+    if (input) input.value = '';
+    if (send) send.disabled = true;
+    if (status) status.textContent = 'KIRA has it.';
+    setOrb('thinking');
+    try {
+      const result = await backend.command(text);
+      if (result) {
+        hud.setOrb('speaking', result.latency_ms, result.engine);
+        if (status) status.textContent = `KIRA answered in ${result.latency_ms ?? 0} ms via ${result.engine}.`;
+        window.setTimeout(() => setOrb('idle'), 4200);
+      } else if (status) {
+        status.textContent = 'No answer. The bridge log has the reason.';
+      }
+    } finally {
+      if (send) send.disabled = false;
+      input?.focus();
+    }
+  });
+
+  // ----------------------------------------------------------------- keyboard
+  document.addEventListener('keydown', (event) => {
+    const target = event.target as HTMLElement | null;
+    const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable;
+    if (event.key === '/' && !typing && input) {
+      event.preventDefault();
+      input.focus();
+      return;
+    }
+    if (event.key === 'Escape' && hud.alertOpen) {
+      hud.hideAlert();
+      setOrb('idle');
+    }
+  });
+
+  // -------------------------------------------------------------------- alert
+  // Test/automation seam: any same-page code can raise the alert UI without a
+  // camera. Used by the Playwright suite; harmless in production.
+  window.addEventListener('kira:alert', (event) => {
+    const detail = (event as CustomEvent<{ event?: CameraEvent; spoken?: string }>).detail;
+    if (!detail?.event) return;
+    showCameraAlert(detail.event, detail.spoken);
+  });
+
+  document.getElementById('alert-dismiss')?.addEventListener('click', () => {
+    hud.hideAlert();
+    setOrb('idle');
+  });
+
+  document.getElementById('alert-announce')?.addEventListener('click', async () => {
+    if (!lastAlert?.spoken_to) return;
+    try {
+      await backend.callService('assist_satellite', 'announce', {
+        entity_id: lastAlert.spoken_to,
+        message: lastAlert.spoken || lastAlert.description || 'Someone is at the front door.',
+      });
+      sound.play('ok');
+    } catch (error) {
+      console.warn('[kira] could not repeat the alert', error);
+    }
+  });
+
+  // --------------------------------------------------------------- toggles
+  const soundButton = document.getElementById('sound-toggle') as HTMLButtonElement | null;
+  soundButton?.addEventListener('click', () => {
+    sound.setMuted(!sound.isMuted);
+    hud.toggleSoundLabel(sound.isMuted);
+    if (!sound.isMuted) sound.play('ok');
+  });
+
+  const powerButton = document.getElementById('power-toggle') as HTMLButtonElement | null;
+  powerButton?.addEventListener('click', () => {
+    const next = document.documentElement.dataset.power !== 'low';
+    document.documentElement.dataset.power = next ? 'low' : 'high';
+    powerButton.setAttribute('aria-pressed', String(next));
+    powerButton.textContent = next ? 'Low power · on' : 'Low power';
+    orb?.setLowPower(next);
+    try {
+      localStorage.setItem('kira.lowPower', next ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  });
+
+  try {
+    if (localStorage.getItem('kira.lowPower') === '1') powerButton?.click();
+  } catch {
+    /* ignore */
+  }
+
+  powerButton?.setAttribute(
+    'aria-pressed',
+    String(document.documentElement.dataset.power === 'low'),
+  );
+
+  await animatedBoot(sound);
+}
+
+void start();

@@ -1,0 +1,11 @@
+# bootc-image-builder customizations — used only by `make qcow2`.
+#
+# The appliance itself ships no credentials: this user exists so the VM is
+# reachable on the console for the acceptance checks in
+# docs/appliance-decision.md. Replace the password with your own SSH key before
+# this image is used on real hardware.
+
+[[customizations.user]]
+name = "kira"
+password = "kira"
+groups = ["wheel"]

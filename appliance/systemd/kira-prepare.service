@@ -1,0 +1,16 @@
+[Unit]
+Description=KIRA boot preparation: state, secrets, rendered configs, media dirs
+# Runs on every boot and is idempotent: the first boot creates state, later boots
+# refresh what is derived from /etc/kira/.env (rendered Hermes configs, the HA
+# token file, media directory ownership). Nothing here needs the network.
+After=local-fs.target
+Before=kira.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/kira prepare
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

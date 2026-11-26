@@ -1,0 +1,110 @@
+/* KIRA CORE — the one theme file.
+ *
+ * Every colour, glow, radius, gap and duration in the panel comes from here.
+ * Components never hard-code a hex value. To re-theme the panel, edit this file
+ * and nothing else.
+ *
+ * Contrast (WCAG AA, checked by scripts/contrast.py):
+ *   ink   on void  ~17:1
+ *   dim   on void  ~7.4:1
+ *   core  on void  ~11:1
+ *   alert on void  ~6.0:1
+ *   ghost is decorative only (borders, grid), never body text.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* ---------------------------------------------------------------- colours */
+  --k-void-rgb: 4 7 13;          /* page background */
+  --k-panel-rgb: 9 18 27;        /* glass panel fill */
+  --k-ink-rgb: 226 244 255;      /* primary text */
+  --k-dim-rgb: 148 172 190;      /* secondary text */
+  --k-ghost-rgb: 79 103 122;     /* rules, brackets, grid — not for text */
+  --k-core-rgb: 56 246 255;      /* KIRA cyan: orb, accents, focus */
+  --k-edge-rgb: 40 122 145;      /* panel borders */
+  --k-alert-rgb: 255 71 82;      /* unknown person, errors */
+  --k-warn-rgb: 255 190 92;      /* degraded service */
+  --k-good-rgb: 84 255 178;      /* healthy service, on state */
+  --k-chip-surface-rgb: 11 21 32; /* chips, log rows, toast — raised surface */
+
+  /* Semantic aliases (design stage). Components use these where the meaning
+   * matters — ONLINE is not "cyan", it is the online role — so a re-theme moves
+   * the meaning and not only the hue. */
+  --k-online-rgb: var(--k-core-rgb);
+  --k-offline-rgb: var(--k-warn-rgb);
+  --k-overlay-rgb: var(--k-void-rgb);
+
+  /* ------------------------------------------------------------- typography */
+  --k-font-display: 'Orbitron', ui-sans-serif, system-ui, sans-serif;
+  --k-font-sans: 'Rajdhani', ui-sans-serif, system-ui, sans-serif;
+  --k-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --k-text-xs: 0.6875rem;   /* 11px  micro labels */
+  --k-text-sm: 0.8125rem;   /* 13px  panel body */
+  --k-text-md: 0.9375rem;   /* 15px  transcript */
+  --k-text-lg: 1.125rem;    /* 18px  section heading */
+  --k-text-xl: 1.75rem;     /* 28px  clock */
+  --k-text-2xl: 3rem;       /* 48px  boot title */
+
+  --k-track: 0.18em;
+  --k-track-wide: 0.32em;
+
+  /* ------------------------------------------------------------------ space */
+  --k-gap: 0.75rem;
+  --k-gap-lg: 1.25rem;
+  --k-pad: 1rem;
+  --k-radius: 2px;          /* deliberately sharp: this is a HUD, not a card UI */
+  --k-radius-lg: 4px;
+
+  /* Control heights: 32 minimum, 40 for wall-tablet targets, 24 for chips. */
+  --k-control-sm: 32px;
+  --k-control-md: 40px;
+  --k-control-lg: 48px;
+  --k-chip-h: 24px;
+
+  /* ------------------------------------------------------------------ lines */
+  --k-hairline: 1px;
+  --k-bracket: 14px;        /* animated corner bracket length */
+  --k-grid: 28px;
+
+  /* ------------------------------------------------------------------ glow */
+  --k-glow-soft: 0 0 18px rgb(var(--k-core-rgb) / 0.18);
+  --k-glow-core: 0 0 26px rgb(var(--k-core-rgb) / 0.45);
+  --k-glow-alert: 0 0 26px rgb(var(--k-alert-rgb) / 0.5);
+  --k-panel-shadow:
+    0 0 0 1px rgb(var(--k-edge-rgb) / 0.35),
+    inset 0 0 48px rgb(var(--k-core-rgb) / 0.035),
+    0 18px 48px rgb(0 0 0 / 0.45);
+  --k-inset-line: inset 0 1px 0 rgb(var(--k-core-rgb) / 0.12);
+
+  /* ----------------------------------------------------------------- motion */
+  --k-fast: 120ms;
+  --k-base: 240ms;
+  --k-slow: 640ms;
+  --k-breathe: 4.8s;        /* idle orb pulse */
+  --k-sweep: 7s;            /* scanline drift */
+  --k-pulse: 1.6s;          /* service dot */
+
+  /* Low-power mode: fewer effects, shorter work, same layout. */
+  --k-scan-opacity: 0.05;
+  --k-grid-opacity: 0.16;
+}
+
+/* Weak tablets and phones: set by JS on <html data-power="low">.
+ * Everything expensive is a CSS switch here rather than a code branch in TS. */
+html[data-power='low'] {
+  --k-scan-opacity: 0;
+  --k-grid-opacity: 0.08;
+  --k-breathe: 6s;
+  --k-glow-core: 0 0 12px rgb(var(--k-core-rgb) / 0.35);
+  --k-panel-shadow: 0 0 0 1px rgb(var(--k-edge-rgb) / 0.3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --k-sweep: 0s;
+    --k-breathe: 0s;
+    --k-pulse: 0s;
+  }
+}

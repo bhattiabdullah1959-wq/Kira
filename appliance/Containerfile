@@ -1,0 +1,140 @@
+# KIRA appliance image — the AI box as one bootable container.
+#
+# Scope is the MVP in docs/appliance-decision.md: host tools, NVIDIA, the shared
+# compose stack and three systemd units. There is deliberately no kiosk, no
+# desktop, no registry publishing and no automatic updates.
+#
+# Build it through appliance/Makefile (`make -C appliance qcow2`), which passes
+# the build args and converts the result into a disk image.
+
+ARG FEDORA_VERSION=44
+ARG NVIDIA_DRIVER=nvidia-open
+
+# Prebuilt, signed kernel modules from Universal Blue, built for the stock Fedora
+# kernel. The RTX 3060 is Ampere, so the open modules are the right flavour
+# (`nvidia` is the proprietary one, for Maxwell through pre-Blackwell).
+FROM ghcr.io/ublue-os/akmods:main-${FEDORA_VERSION} AS akmods-common
+FROM ghcr.io/ublue-os/akmods-${NVIDIA_DRIVER}:main-${FEDORA_VERSION} AS akmods-nvidia
+
+# Fedora N-1 on purpose: Docker's Fedora repo trails a new release by weeks, and
+# the prebuilt modules target the current stable kernel for that release.
+FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION}
+
+ARG NVIDIA_DRIVER
+
+# ---------------------------------------------------------------- host tools
+# This is the whole host-side surface KIRA needs: docker + compose, curl,
+# openssl, envsubst and the NVIDIA container stack. Everything else in the stack
+# is a container image.
+#
+# There are no version pins here on purpose: the image tag is the pin. A rebuild
+# is a deliberate act, and `bootc upgrade` only moves the box when a new image
+# exists — which is the whole point of the appliance (see the decision record).
+
+COPY appliance/docker-ce.repo /etc/yum.repos.d/docker-ce.repo
+COPY appliance/nvidia-container-toolkit.repo /etc/yum.repos.d/nvidia-container-toolkit.repo
+
+RUN dnf -y install \
+      docker-ce docker-ce-cli containerd.io \
+      docker-buildx-plugin docker-compose-plugin \
+      iptables-nft \
+      curl openssl gettext-envsubst \
+ && dnf clean all \
+ && rm -rf /var/cache/dnf /var/cache/libdnf5
+
+# -------------------------------------------------------------------- nvidia
+# Kernel and module land in the same image, so a kernel bump cannot arrive
+# without its matching driver. If a Fedora kernel outruns the prebuilt module,
+# *this build* fails and the box keeps running the image it already has — the
+# failure stays here instead of landing on the machine after a reboot.
+#
+# If this step breaks, rebuild once upstream catches up (or pin FEDORA_VERSION to
+# the kernel the modules were built for). Never patch the running host.
+COPY --from=akmods-common /rpms /tmp/akmods
+COPY --from=akmods-nvidia /rpms /tmp/akmods-nvidia
+RUN IMAGE_NAME=fedora-bootc RPMFUSION_MIRROR="" /tmp/akmods-nvidia/ublue-os/nvidia-install.sh \
+ && rm -rf /tmp/akmods /tmp/akmods-nvidia
+
+# Fail here, not on the box: prove the module that landed in the image was built
+# for the kernel that landed in the image. A kmod for some other kernel is the
+# one failure mode that would otherwise boot fine and quietly leave Ollama on the
+# CPU — no error anywhere, just an assistant that got slow.
+RUN set -eu; \
+    kver="$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | sort -V | tail -n1)"; \
+    if [ -z "$kver" ]; then kver="$(ls -1 /lib/modules | sort -V | tail -n1)"; fi; \
+    echo "image kernel: $kver"; \
+    mod="$(find "/lib/modules/$kver" -name 'nvidia.ko*' -print -quit 2>/dev/null || true)"; \
+    if [ -z "$mod" ]; then \
+      echo "ERROR: no nvidia module for kernel $kver; akmods and the base image disagree." >&2; \
+      echo "Modules present for:" >&2; \
+      find /lib/modules -name 'nvidia.ko*' >&2 || true; \
+      exit 1; \
+    fi; \
+    vermagic="$(modinfo -F vermagic "$mod" 2>/dev/null | awk '{print $1}' || true)"; \
+    if [ -n "$vermagic" ] && [ "$vermagic" != "$kver" ]; then \
+      echo "ERROR: $mod was built for $vermagic, image kernel is $kver" >&2; \
+      exit 1; \
+    fi; \
+    echo "OK: $(basename "$mod") built for $kver"
+
+# nouveau must not claim the card; nvidia-drm needs modeset for a clean console.
+# bootc applies these to every deployment built from this image.
+RUN mkdir -p /usr/lib/bootc/kargs.d \
+ && printf '%s\n' \
+      'kargs = ["rd.driver.blacklist=nouveau", "modprobe.blacklist=nouveau", "nvidia-drm.modeset=1"]' \
+      > /usr/lib/bootc/kargs.d/00-kira-nvidia.toml
+
+# Register the Docker runtime at build time, not on first boot, so the compose
+# GPU reservation works the first time the stack starts.
+RUN dnf -y install nvidia-container-toolkit \
+ && mkdir -p /etc/docker \
+ && nvidia-ctk runtime configure --runtime=docker \
+ && dnf clean all \
+ && rm -rf /var/cache/dnf /var/cache/libdnf5
+
+# ------------------------------------------------------------------- payload
+# The compose file and configs are the repository's own files, copied unchanged:
+# compose/ai-box/docker-compose.yml stays the single source of truth for the
+# appliance, the development path and recovery.
+COPY compose/ai-box/docker-compose.yml /usr/share/kira/compose/ai-box/docker-compose.yml
+COPY config/ /usr/share/kira/defaults/
+COPY .env.example /usr/share/kira/defaults/.env.example
+# One .env parser, sourced by both helper scripts (make check enforces it).
+COPY appliance/env.sh /usr/local/lib/kira/env.sh
+# Two services are built from source by compose (the bridge and the panel), so
+# their build contexts have to be on the box. With a registry each would be a
+# published image instead; the registry is explicitly out of this MVP, so the
+# sources travel with the image and `docker compose up` builds them once.
+COPY bridge/ /usr/share/kira/bridge/
+COPY kira-core/ /usr/share/kira/kira-core/
+COPY appliance/kira /usr/local/bin/kira
+COPY appliance/acceptance.sh /usr/local/bin/kira-acceptance
+COPY appliance/systemd/ /usr/lib/systemd/system/
+
+# -------------------------------------------------------------- state layout
+# /usr is read-only at runtime, so every path the compose file mounts read-write
+# is a symlink into /var/lib/kira (state, survives upgrades) or /etc/kira (user
+# config, which bootc merges three-way on upgrade). The relative paths in the
+# compose file keep pointing exactly where they already pointed, so the compose
+# file needs no appliance-specific copy.
+#
+# Two .env symlinks are required: compose reads ../../.env as env_file, and it
+# interpolates ${VAR} from a .env in the project directory (the compose file's
+# own directory).
+RUN chmod 0755 /usr/local/bin/kira /usr/local/bin/kira-acceptance \
+ && mkdir -p /usr/share/kira/config /etc/kira \
+ && ln -s /usr/share/kira/defaults/ollama   /usr/share/kira/config/ollama \
+ && ln -s /usr/share/kira/defaults/searxng  /usr/share/kira/config/searxng \
+ && ln -s /var/lib/kira/hermes              /usr/share/kira/config/hermes \
+ && ln -s /var/lib/kira/hermes-research     /usr/share/kira/config/hermes-research \
+ && ln -s /var/lib/kira/frigate             /usr/share/kira/config/frigate \
+ && ln -s /etc/kira/wakeword                /usr/share/kira/config/wakeword \
+ && ln -s /etc/kira/secrets                 /usr/share/kira/config/secrets \
+ && ln -s /etc/kira/aliases.yaml            /usr/share/kira/config/aliases.yaml \
+ && ln -s /etc/kira/.env                    /usr/share/kira/.env \
+ && ln -s /etc/kira/.env                    /usr/share/kira/compose/ai-box/.env
+
+# The prepare unit owns /var/lib/kira, /etc/kira and the rendered configs.
+# kira-models is deliberately not enabled: boot must not wait on ~10 GB of
+# downloads.
+RUN systemctl enable docker.service kira-prepare.service kira.service

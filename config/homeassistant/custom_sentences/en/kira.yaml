@@ -1,0 +1,115 @@
+# KIRA — sentences Home Assistant answers instantly, without the model.
+#
+# These are matched by HA's built-in intent recogniser (Hassil) in a few
+# milliseconds. Anything not matched here falls through to the KIRA bridge and
+# then to Hermes, so this file is the fast path, not the whole vocabulary.
+#
+# Keep it to phrasings the household actually uses. Every entry is also a
+# latency win: an LLM turn costs seconds, this costs nothing.
+#
+# Docs: https://www.home-assistant.io/docs/automation/trigger/#sentence-trigger
+# and https://developers.home-assistant.io/docs/voice/intent-recognition/
+
+language: en
+
+intents:
+  # ------------------------------------------------------------- routines
+  KiraMorning:
+    data:
+      - sentences:
+          - "[good] morning"
+          - "start [my|the] [day|morning]"
+          - "i'm awake"
+  KiraGoodNight:
+    data:
+      - sentences:
+          - "[good] night"
+          - "bedtime"
+          - "time for bed"
+          - "going to bed"
+  KiraMovieNight:
+    data:
+      - sentences:
+          - "movie night"
+          - "it's movie time"
+          - "set up the cinema"
+  KiraAway:
+    data:
+      - sentences:
+          - "we're going out"
+          - "i'm leaving"
+          - "going out now"
+          - "set the house to away"
+  KiraCosy:
+    data:
+      - sentences:
+          - "make it cosy"
+          - "cosy mode"
+          - "warm the lights"
+
+  # ------------------------------------------------------------- house state
+  KiraQuietHoursOn:
+    data:
+      - sentences:
+          - "quiet hours on"
+          - "stop announcements"
+  KiraQuietHoursOff:
+    data:
+      - sentences:
+          - "quiet hours off"
+          - "you can talk again"
+
+  # ------------------------------------------------------------- brain
+  KiraBrainPause:
+    data:
+      - sentences:
+          - "pause [your] thinking"
+          - "gaming mode on"
+          - "stop thinking for a bit"
+  KiraBrainResume:
+    data:
+      - sentences:
+          - "gaming mode off"
+          - "resume thinking"
+          - "you can think again"
+
+  # ------------------------------------------------------------- cameras
+  KiraCheckCamera:
+    data:
+      - sentences:
+          - "check the (front door|porch) [camera]"
+          - "what's at the front door"
+        slots:
+          camera: front_door
+      - sentences:
+          - "check the driveway [camera]"
+          - "what's on the drive"
+        slots:
+          camera: driveway
+
+  # ------------------------------------------------------------- announcements
+  KiraAnnounceKitchen:
+    data:
+      - sentences:
+          - "tell the kitchen {message}"
+          - "announce to the kitchen {message}"
+        slots:
+          room: assist_satellite.kira_kitchen
+          message: "{message}"
+  KiraAnnounceAll:
+    data:
+      - sentences:
+          - "announce {message}"
+          - "tell everyone {message}"
+        slots:
+          message: "{message}"
+
+  # ------------------------------------------------------------- timer shortcuts
+  # HA's built-in timer intents already cover "set a timer for ten minutes".
+  # This one exists for the phrasing that trips them up.
+  KiraTimerQuick:
+    data:
+      - sentences:
+          - "timer {minutes} minutes"
+        slots:
+          minutes: "{minutes}"

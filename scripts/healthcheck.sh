@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# KIRA health check. Read-only: no restarts, no changes.
+#
+#   ./scripts/healthcheck.sh
+#   ./scripts/healthcheck.sh --json
+#
+# Exits non-zero if a *core* service is down. Frigate and the vision model are
+# reported but do not fail the check, because a house with working lights and a
+# dead camera is still a working house.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+# .env is read through the shared parser (see scripts/env.sh for why it is never
+# sourced).
+# shellcheck source=env.sh
+. "$ROOT/scripts/env.sh"
+
+BRIDGE_PORT="$(env_val BRIDGE_PORT)";     BRIDGE_PORT="${BRIDGE_PORT:-8787}"
+OLLAMA_PORT="$(env_val OLLAMA_PORT)";     OLLAMA_PORT="${OLLAMA_PORT:-11434}"
+FRIGATE_PORT="$(env_val FRIGATE_PORT)";   FRIGATE_PORT="${FRIGATE_PORT:-5000}"
+HERMES_URL="$(env_val HERMES_URL)";       HERMES_URL="${HERMES_URL:-http://127.0.0.1:8642}"
+HA_HOST="$(env_val HA_HOST)";             HA_HOST="${HA_HOST:-127.0.0.1}"
+KIRA_TOKEN="$(env_val KIRA_TOKEN)"
+
+JSON=0
+[ "${1:-}" = "--json" ] && JSON=1
+
+BRIDGE="http://127.0.0.1:${BRIDGE_PORT}"
+OLLAMA="http://127.0.0.1:${OLLAMA_PORT}"
+AUTH="Authorization: Bearer ${KIRA_TOKEN}"
+failures=0
+rows=()
+
+check() { # check <name> <url> <auth?> [jq-ish grep]
+  local name="$1" url="$2" auth="${3:-}" pattern="${4:-}"
+  local code
+  if [ "$auth" = "auth" ]; then
+    code=$(curl -s -o /tmp/kira-hc-body -w '%{http_code}' --max-time 5 -H "$AUTH" "$url")
+  else
+    code=$(curl -s -o /tmp/kira-hc-body -w '%{http_code}' --max-time 5 "$url")
+  fi
+  local ok=0
+  [ "$code" = "200" ] && ok=1
+  if [ "$ok" = "1" ] && [ -n "$pattern" ] && ! grep -q "$pattern" /tmp/kira-hc-body; then
+    ok=0
+  fi
+  rows+=("$(printf '%-14s %s %s' "$name" "$([ "$ok" = 1 ] && echo OK || echo DOWN)" "http $code")")
+  [ "$ok" = "1" ] || failures=$((failures + 1))
+  [ "$ok" = "1" ]
+}
+
+core_failures=0
+check "bridge" "$BRIDGE/healthz" "" "ok" || core_failures=$((core_failures + 1))
+check "ollama" "$OLLAMA/api/tags" "" "models" || core_failures=$((core_failures + 1))
+check "hermes" "${HERMES_URL}/v1/capabilities" "auth" "capabilities" \
+  || core_failures=$((core_failures + 1))
+check "homeassistant" "http://${HA_HOST}:8123/api/" "auth" "API running" \
+  || core_failures=$((core_failures + 1))
+
+# Non-core: reported, not fatal.
+check "frigate" "http://127.0.0.1:${FRIGATE_PORT}/api/version" "" "" || true
+
+for name in openwakeword whisper piper; do
+  port=""
+  case "$name" in
+    openwakeword) port=10400 ;;
+    whisper) port=10300 ;;
+    piper) port=10200 ;;
+  esac
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    rows+=("$(printf '%-14s %s' "$name" "OK  tcp $port")")
+    exec 3<&- 3>&-
+  else
+    rows+=("$(printf '%-14s %s' "$name" "DOWN tcp $port")")
+    failures=$((failures + 1))
+    core_failures=$((core_failures + 1))
+  fi
+done
+
+if [ -f config/wakeword/kira.tflite ] || ls config/wakeword/*.tflite >/dev/null 2>&1; then
+  rows+=("$(printf '%-14s %s' "wake-model" "OK  present")")
+else
+  rows+=("$(printf '%-14s %s' "wake-model" "MISSING (train it: docs/wake-word.md)")")
+  core_failures=$((core_failures + 1))
+fi
+
+if [ "$JSON" = 1 ]; then
+  printf '{"failures": %d, "core_failures": %d}\n' "$failures" "$core_failures"
+else
+  printf '%s\n' "${rows[@]}"
+  echo
+  if [ "$core_failures" -gt 0 ]; then
+    echo "${core_failures} core check(s) failing. A working house needs: bridge, ollama, hermes, HA, the three Wyoming services, and a wake model."
+  else
+    echo "Core services are up. KIRA can hear, think and answer."
+  fi
+fi
+
+[ "$core_failures" -eq 0 ]
