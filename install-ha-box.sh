@@ -53,7 +53,25 @@ cp -r config/homeassistant/. "$STAGE/"
 # bridge reachable, and gating on it wrote `Bearer ` (or nothing at all) for a
 # box whose bridge token was the one that existed.
 if [ -n "$KIRA_TOKEN" ]; then
-  sed "s|replace-with-KIRA_TOKEN|${KIRA_TOKEN}|" config/homeassistant/secrets.yaml.example \
+  # The token is data, so it must survive both YAML quoting and the insertion
+  # itself. Two layers, because a token can contain anything:
+  #   * YAML — the value sits inside a double-quoted scalar, so `\` and `"` are
+  #     escaped before it goes in, or the scalar ends early and the parsed value
+  #     changes.
+  #   * the insertion — this used to be `sed "s|…|${KIRA_TOKEN}|"`, where `&`
+  #     expands to the whole match and `|` closes the expression, so a token with
+  #     either wrote a corrupted secrets.yaml (or none, when sed rejected the
+  #     expression). Here the token is a printf *argument* and the template is
+  #     split around the placeholder, so the token is never re-read as syntax.
+  #     `${template//pat/$token}` is not a substitute: bash 5.2 expands `&` in
+  #     the replacement too (verified on bash 5.2.37).
+  yaml_token="${KIRA_TOKEN//\\/\\\\}"
+  yaml_token="${yaml_token//\"/\\\"}"
+  secrets_template="$(<config/homeassistant/secrets.yaml.example)"
+  printf '%s%s%s\n' \
+    "${secrets_template%%replace-with-KIRA_TOKEN*}" \
+    "$yaml_token" \
+    "${secrets_template#*replace-with-KIRA_TOKEN}" \
     > "$STAGE/secrets.yaml"
   chmod 600 "$STAGE/secrets.yaml"
   say "wrote ${STAGE}/secrets.yaml from KIRA_TOKEN in .env (token redacted in this output)"

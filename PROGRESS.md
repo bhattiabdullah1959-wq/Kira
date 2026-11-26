@@ -22,7 +22,7 @@ else is listed under "Not verified" and never described as working.
 | Voice stack | Whisper (STT), Piper (TTS), openWakeWord, routed through the bridge | compose file; not run against hardware |
 | Brain | Ollama + Hermes with 64k context, `config/ollama/Modelfile` | model create path in installer/`kira models`; not run |
 | Home Assistant | bridge conversation/service calls, announcements, camera→satellite alert map | bridge suite: 89 passed (earlier stage) |
-| HA staging | `install-ha-box.sh` writes `secrets.yaml` from `KIRA_TOKEN`, and skips it (removing any stale copy) when that token is empty | stage-2 run, 4 cases below |
+| HA staging | `install-ha-box.sh` writes `secrets.yaml` from `KIRA_TOKEN`, skips it (removing any stale copy) when that token is empty, and writes the token verbatim whatever it contains | stage-2 run (4 cases) and stage-3 escaping run, below |
 | Panel | `kira-core` status/chat UI | `npm run build` passes; not run against a live bridge |
 | Gaming mode | pause the brain, free the GPU, move the brain to another host | script logic exercised with stubs |
 | `.env` parsing | one parser per tree, never sourced: `scripts/env.sh` (repo) and `appliance/env.sh` (image, at `/usr/local/lib/kira/env.sh`) | `make -C appliance check` green; consumers run against a `.env` with quoted values |
@@ -43,6 +43,27 @@ D. patched, both set
    secrets.yaml: present, mode 600, "Bearer tok-abc123"
 ```
 
+Stage-3 evidence (`install-ha-box.sh`, HA API stubbed; `secrets.yaml` re-parsed with
+PyYAML and the value compared to `Bearer ` + the token from `.env`):
+
+```
+A. HEAD (before the fix), KIRA_TOKEN=tok|abc&def
+   exit 1, log: sed: -e expression #1, char 31: unknown option to `s'
+   secrets.yaml: 0 bytes, mode 644, no kira_bridge_auth line   <- the bug
+B. fixed, same token
+   exit 0, mode 600, kira_bridge_auth: "Bearer tok|abc&def"
+   parsed == "Bearer tok|abc&def"                                        MATCH
+C. fixed, KIRA_TOKEN=ab&cd|ef\gh"ij  (pipe, ampersand, backslash, double quote)
+   exit 0, mode 600, kira_bridge_auth: "Bearer ab&cd|ef\\gh\"ij"
+   parsed == the token from .env, verbatim                              MATCH
+D. fixed, KIRA_TOKEN empty, stale file left by C
+   exit 0, secrets.yaml: ABSENT        <- the stage-2 gate still holds
+```
+
+The file's own bytes carry `\\` and `\"` for case C because the token is escaped for the
+YAML double-quoted scalar; PyYAML unescapes it to the one literal token, which is what HA
+loads.
+
 ## Next (in order)
 
 1. **Fix the remaining P1/P2 bugs** (below), one commit each, each with a run to show.
@@ -57,8 +78,6 @@ D. patched, both set
 
 - **`install-ai-box.sh` renders `config/hermes/config.yaml` only when it is missing**, so
   changing `OLLAMA_BASE_URL`/`HA_HOST` and re-running leaves the old endpoint. → P1-2.
-- **`install-ha-box.sh` puts the token into `sed` unescaped**; a token containing `|` or
-  `&` corrupts `secrets.yaml`. → P1-3.
 - `install-ai-box.sh` duplicates the media-root default (`KIRA_MEDIA_ROOT` is already
   resolved above it). Cosmetic. → P2-1.
 - `scripts/healthcheck.sh` writes a fixed `/tmp/kira-hc-body`; concurrent runs collide. → P2-2.
@@ -107,6 +126,13 @@ D. patched, both set
   for `fedora-bootc` (43, 44, 45, 46 — no date tags), so `:44` is the most exact tag that
   exists; it is also what keeps the base kernel in the same release as the prebuilt
   modules. Everything else follows the rule above.
+- **2026-11-26 — the token is inserted as a `printf` argument, never through `sed` or a
+  `${var//pat/rep}` substitution.** `sed "s|…|${KIRA_TOKEN}|"` fails on a `|` (sed rejects
+  the expression) and silently rewrites a `&` into the matched text; bash's own
+  `${template//pat/$token}` has the same `&` problem in 5.2 (verified on 5.2.37), so it is
+  not an escape hatch. The template is split around the placeholder and the token is
+  passed as `printf` data, which is literal by construction. The token is also escaped
+  for the YAML double-quoted scalar (`\`, `"`) before insertion.
 - **2026-11-26 — STT image is `rhasspy/wyoming-whisper`.** The old name
   `rhasspy/wyoming-faster-whisper` has no image on Docker Hub (repo and tags both 404,
   and no GHCR equivalent), so that service could never have pulled. `wyoming-whisper` is
