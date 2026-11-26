@@ -48,12 +48,21 @@ STAGE="staging/homeassistant"
 say "copying HA config into ${STAGE}/"
 mkdir -p "$STAGE"
 cp -r config/homeassistant/. "$STAGE/"
-if [ -n "$HASS_TOKEN" ]; then
+# secrets.yaml carries the *bridge* bearer token, so it is gated on KIRA_TOKEN —
+# not on HASS_TOKEN. They are separate values: an HA token does not make the
+# bridge reachable, and gating on it wrote `Bearer ` (or nothing at all) for a
+# box whose bridge token was the one that existed.
+if [ -n "$KIRA_TOKEN" ]; then
   sed "s|replace-with-KIRA_TOKEN|${KIRA_TOKEN}|" config/homeassistant/secrets.yaml.example \
     > "$STAGE/secrets.yaml"
-  say "wrote ${STAGE}/secrets.yaml from your .env (token redacted in this output)"
+  chmod 600 "$STAGE/secrets.yaml"
+  say "wrote ${STAGE}/secrets.yaml from KIRA_TOKEN in .env (token redacted in this output)"
 else
-  warn "no HA token yet: ${STAGE}/secrets.yaml was not written"
+  # Drop any copy left by an earlier run: a stale file carries the old token.
+  rm -f "$STAGE/secrets.yaml"
+  warn "KIRA_TOKEN is empty in .env, so ${STAGE}/secrets.yaml was not written."
+  warn "The HA rest_commands authenticate to the bridge with it. Run ./install-ai-box.sh"
+  warn "(it generates one), then re-run this script."
 fi
 
 cat <<EOF

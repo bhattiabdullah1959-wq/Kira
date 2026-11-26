@@ -22,15 +22,30 @@ else is listed under "Not verified" and never described as working.
 | Voice stack | Whisper (STT), Piper (TTS), openWakeWord, routed through the bridge | compose file; not run against hardware |
 | Brain | Ollama + Hermes with 64k context, `config/ollama/Modelfile` | model create path in installer/`kira models`; not run |
 | Home Assistant | bridge conversation/service calls, announcements, camera→satellite alert map | bridge suite: 89 passed (earlier stage) |
+| HA staging | `install-ha-box.sh` writes `secrets.yaml` from `KIRA_TOKEN`, and skips it (removing any stale copy) when that token is empty | stage-2 run, 4 cases below |
 | Panel | `kira-core` status/chat UI | `npm run build` passes; not run against a live bridge |
 | Gaming mode | pause the brain, free the GPU, move the brain to another host | script logic exercised with stubs |
 | `.env` parsing | one parser per tree, never sourced: `scripts/env.sh` (repo) and `appliance/env.sh` (image, at `/usr/local/lib/kira/env.sh`) | `make -C appliance check` green; consumers run against a `.env` with quoted values |
+| Version pins | every container on an exact release tag, plus a kernel-exact akmods tag and a digest tag for BIB | 14 manifest lookups, all HTTP 200; a bogus tag returns 404, so the check discriminates |
 | Appliances | `appliance/Containerfile`, 3 systemd units, `config.toml`, qcow2 target, `kira-acceptance` | `make check` green; image **not built** |
 | Guards | `make check` covers unit names, compose mount paths, `.dockerignore`, `.env.example` sourcing + JSON, single `.env` parser and its sourcing | 8 negative tests, each fails with the expected single reason |
 
+Stage-2 evidence (`install-ha-box.sh`, HA API stubbed to answer "API running"):
+
+```
+A. HEAD version, HASS_TOKEN empty, KIRA_TOKEN=tok-abc123
+   secrets.yaml: absent        <- the bug: no file for a box that has a bridge token
+B. patched, same .env
+   secrets.yaml: present, mode 600, kira_bridge_auth: "Bearer tok-abc123"
+C. patched, HASS_TOKEN=hass-xyz, KIRA_TOKEN empty (stale file left by B)
+   secrets.yaml: absent        <- stale copy removed, warning printed, exit 0
+D. patched, both set
+   secrets.yaml: present, mode 600, "Bearer tok-abc123"
+```
+
 ## Next (in order)
 
-1. **Fix the three P1 bugs** (below), one commit each, each with a run to show.
+1. **Fix the remaining P1/P2 bugs** (below), one commit each, each with a run to show.
 2. **Build the image**: `make -C appliance image`, then `qcow2`. Expected first failures:
    the ublue akmods tag/kernel match, or Docker's Fedora repo.
 3. **Boot it**: `make -C appliance run`, then `kira-acceptance` inside the VM (and `--ask`
@@ -40,10 +55,6 @@ else is listed under "Not verified" and never described as working.
 
 ## Broken / not verified
 
-- **`install-ha-box.sh` gates `secrets.yaml` on the wrong token.** It writes
-  `kira_bridge_auth: "Bearer $KIRA_TOKEN"` under `if [ -n "$HASS_TOKEN" ]`, so a box with
-  a bridge token but no HA token gets no secrets file, and one with an HA token but an
-  empty `KIRA_TOKEN` writes `Bearer ` silently. → P1-1.
 - **`install-ai-box.sh` renders `config/hermes/config.yaml` only when it is missing**, so
   changing `OLLAMA_BASE_URL`/`HA_HOST` and re-running leaves the old endpoint. → P1-2.
 - **`install-ha-box.sh` puts the token into `sed` unescaped**; a token containing `|` or
@@ -55,6 +66,12 @@ else is listed under "Not verified" and never described as working.
   real image: units, symlinked state layout, NVIDIA modules, `kira-acceptance`.
 - `bootc status` parsing in `appliance/acceptance.sh` was written from memory of the
   format and has never seen real output.
+- The Jellyfin tag was verified on its Docker Hub mirror (`linuxserver/jellyfin`);
+  `lscr.io` itself has no token endpoint reachable from this dev container, so the
+  `lscr.io/...` form in `compose/ha-box` is not directly verified.
+- `docker compose config` has not been run (no Docker here). Both compose files were
+  parsed as YAML instead, and their image lists printed.
+- Ollama models are pinned by tag only, not digest — see "Open questions".
 - No hardware has been touched: HA, Frigate, Jellyfin, GPU, 4 TB disk.
 
 ## Decisions
@@ -81,40 +98,74 @@ else is listed under "Not verified" and never described as working.
   definition, a missing source line, or a script that sources `.env`.
 - **2026-11-26 — no `--render` flag.** Rendering happens when the file is missing;
   `scripts/render-hermes-config.sh` is the re-render path.
+- **2026-11-26 — exact release tags, not digests, not `stable`/`latest`.** Every runtime
+  image is pinned to a version that upstream actually publishes and that was checked
+  against its registry API (table below). A bump is a deliberate one-line change in its
+  own commit, and the table is updated in the same commit. Digests are used only where
+  upstream publishes no version tag at all (bootc-image-builder).
+- **2026-11-26 — the Fedora N-1 exception stays.** quay.io publishes only major streams
+  for `fedora-bootc` (43, 44, 45, 46 — no date tags), so `:44` is the most exact tag that
+  exists; it is also what keeps the base kernel in the same release as the prebuilt
+  modules. Everything else follows the rule above.
+- **2026-11-26 — STT image is `rhasspy/wyoming-whisper`.** The old name
+  `rhasspy/wyoming-faster-whisper` has no image on Docker Hub (repo and tags both 404,
+  and no GHCR equivalent), so that service could never have pulled. `wyoming-whisper` is
+  the published image for the faster-whisper server and takes the same flags.
 
-## Version pins — open question
+## Version pins — audited 2026-11-26
 
-Current state: container tags are mostly floating. Audit:
+Each tag below was resolved with a registry manifest request and returned HTTP 200; the
+same request for a deliberately bogus tag returned 404, so the method discriminates.
 
-```
-ghcr.io/ublue-os/akmods:main-44               (fedora major only)
-quay.io/fedora/fedora-bootc:44                (fedora major only)
-ollama/ollama:latest
-ghcr.io/blakeblackshear/frigate:stable
-nousresearch/hermes-agent:stable
-searxng/searxng:latest
-zenika/alpine-chrome:latest
-lscr.io/linuxserver/jellyfin:latest
-rhasspy/wyoming-{faster-whisper,piper,openwakeword}:latest
-ghcr.io/home-assistant/home-assistant:stable
-eclipse-mosquitto:2
-KIRA_BRAIN_MODEL=hermes3:8b-64k
-KIRA_VISION_MODEL=qwen2.5vl:7b
-```
+| What | Pin | Where |
+| --- | --- | --- |
+| Ollama | `ollama/ollama:0.40.18` | `compose/ai-box` |
+| Hermes (brain + research) | `nousresearch/hermes-agent:v0.23.4` | `compose/ai-box` (×2), `.env.example` |
+| SearXNG | `searxng/searxng:2026.11.23-a7163d091` | `compose/ai-box` |
+| Chromium reader | `zenika/alpine-chrome:124` | `compose/ai-box` |
+| Frigate | `ghcr.io/blakeblackshear/frigate:0.18.3` | `compose/ai-box`, `.env.example` |
+| Whisper (STT) | `rhasspy/wyoming-whisper:3.9.1` | `compose/ai-box` |
+| Piper (TTS) | `rhasspy/wyoming-piper:2.5.4` | `compose/ai-box` |
+| openWakeWord | `rhasspy/wyoming-openwakeword:2.1.0` | `compose/ai-box` |
+| Home Assistant | `ghcr.io/home-assistant/home-assistant:2026.11.3` | `compose/ha-box` |
+| Mosquitto | `eclipse-mosquitto:2.0.23` | `compose/ha-box` |
+| Jellyfin | `lscr.io/linuxserver/jellyfin:12.4ubu2604-ls61` | `compose/ha-box` |
+| NVIDIA kmods | `ghcr.io/ublue-os/akmods{,-nvidia-open}:main-44-7.1.9-200.fc44` | `appliance/Containerfile`, `appliance/Makefile` |
+| bootc-image-builder | `quay.io/centos-bootc/bootc-image-builder:sha256-a829b782…7319e642` | `appliance/Makefile` |
+| Fedora base | `quay.io/fedora/fedora-bootc:44` | `appliance/Containerfile` — exception, see above |
+| Brain model | `hermes3:8b` → built as `hermes3:8b-64k` from `config/ollama/Modelfile` | `.env.example` |
+| Vision model | `qwen2.5vl:7b` | `.env.example` |
 
-This conflicts with the earlier decision "no version pins in the Containerfile: the image
-tag is the pin" and with the appliance decision to follow upstream Fedora N-1. Digests
-(`@sha256:…`) or exact tags are the alternative. **Waiting on a decision before changing
-any of it** — see "Open questions".
+Notes on the non-container pins:
+
+- **akmods** is pinned by the kernel it was built for (`7.1.9-200.fc44`), not by `main-44`.
+  If Fedora 44 ships a newer kernel before this tag is bumped, the build fails at the
+  vermagic check — by design, and the running box keeps its current image. Bump
+  `AKMODS_TAG` (Makefile) / `ARG AKMODS_TAG` (Containerfile) to the matching
+  `main-44-<kernel>` tag.
+- **bootc-image-builder** has no version tags upstream, only `latest` plus digest tags.
+  It is pinned to the digest tag that `latest` resolved to when audited.
+- **Host packages** (docker-ce, nvidia-container-toolkit) are pinned by the base image
+  tag; there are no NEVRA pins, because Docker's Fedora repo prunes old builds and a
+  pinned NEVRA would fail to install later. Revisit if a build ever needs bit-identical
+  output.
+- **Models** are pinned at tag level. `hermes3:8b-64k` is a local model built from
+  `hermes3:8b` with the repo's Modelfile, so its content is fixed by the file, but
+  re-pulling `8b` is not digest-locked. See "Open questions".
+- **How to bump**: change the tag in the file listed, then re-run the manifest check
+  (any registry API, `HTTP 200` on the manifest) and update this table in the same
+  commit. Do not edit only one of `compose/*` and `.env.example` for the images that
+  appear in both.
 
 ## Open questions
 
-1. **Pinning policy.** Pin every container to a digest (reproducible, but manual bumps and
-   a bump is needed for security fixes), pin to exact tags where upstream provides them,
-   or keep tracking `stable`/`latest` on purpose for a self-updating home box?
-2. **Appliance Fedora version** follows the N-1 policy above, which cannot be a digest
-   without losing the "kernel and module built together" property — confirm that is
-   acceptable.
+1. **Model digest pinning.** Should the base models be pulled as
+   `hermes3:8b@sha256:…` / `qwen2.5vl:7b@sha256:…`? Doing it properly needs a separate
+   `KIRA_BRAIN_BASE` variable, because `KIRA_BRAIN_MODEL` is the *locally built* tag that
+   the bridge and panel refer to. Deferred rather than guessed.
+2. **Kernel-bump policy for akmods.** The pinned module means a Fedora 44 kernel update
+   fails the image build until `AKMODS_TAG` is bumped. Confirm that is the wanted
+   behaviour (currently: yes, it is what the vermagic guard is for).
 
 ## Commands
 

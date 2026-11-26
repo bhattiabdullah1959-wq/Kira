@@ -11,6 +11,11 @@
 # The HA box (OptiPlex) runs Home Assistant OS with add-ons — see
 # docs/ha-box.md. Mosquitto and Jellyfin live there; Frigate and the voice
 # services live here because they want the GPU and the CPU.
+#
+# Image tags are pinned to exact releases; PROGRESS.md ("Version pins") carries
+# the audited set and the date it was last checked. Nothing here follows
+# :latest or :stable, so a re-pull cannot move the stack under you — bump a tag
+# deliberately, in its own commit.
 
 name: kira-ai
 
@@ -21,7 +26,7 @@ services:
   # ---------------------------------------------------------------- brain GPU
   ollama:
     <<: *restart
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.18
     container_name: kira-ollama
     ports:
       - "${OLLAMA_PORT:-11434}:11434"
@@ -58,7 +63,7 @@ services:
   # ------------------------------------------------------------- brain agent
   hermes:
     <<: *restart
-    image: ${HERMES_IMAGE:-nousresearch/hermes-agent:stable}
+    image: ${HERMES_IMAGE:-nousresearch/hermes-agent:v0.23.4}
     container_name: kira-hermes
     # s6-overlay is PID 1 in this image; keep the documented entrypoint.
     command: gateway run
@@ -153,7 +158,7 @@ services:
   # poisoned web page cannot reach a lock.
   hermes-research:
     <<: *restart
-    image: ${HERMES_IMAGE:-nousresearch/hermes-agent:stable}
+    image: ${HERMES_IMAGE:-nousresearch/hermes-agent:v0.23.4}
     container_name: kira-hermes-research
     command: gateway run
     depends_on:
@@ -184,7 +189,7 @@ services:
   # ------------------------------------------------------------- web: search
   searxng:
     <<: *restart
-    image: ${SEARXNG_IMAGE:-searxng/searxng:latest}
+    image: ${SEARXNG_IMAGE:-searxng/searxng:2026.11.23-a7163d091}
     container_name: kira-searxng
     environment:
       SEARXNG_BASE_URL: "http://searxng:8080/"
@@ -202,7 +207,7 @@ services:
   # downloads; it is a reader, not a browser for the household.
   chromium:
     <<: *restart
-    image: ${CHROMIUM_IMAGE:-zenika/alpine-chrome:latest}
+    image: ${CHROMIUM_IMAGE:-zenika/alpine-chrome:124}
     container_name: kira-chromium
     command:
       - --no-sandbox
@@ -219,7 +224,7 @@ services:
   # ------------------------------------------------------------------ cameras
   frigate:
     <<: *restart
-    image: ghcr.io/blakeblackshear/frigate:${FRIGATE_TAG:-stable}
+    image: ghcr.io/blakeblackshear/frigate:${FRIGATE_TAG:-0.18.3}
     container_name: kira-frigate
     depends_on:
       - ollama
@@ -249,7 +254,7 @@ services:
   # over the LAN through the Wyoming integration. Satellites connect to HA.
   openwakeword:
     <<: *restart
-    image: rhasspy/wyoming-openwakeword:latest
+    image: rhasspy/wyoming-openwakeword:2.1.0
     container_name: kira-openwakeword
     command: >
       --uri tcp://0.0.0.0:10400
@@ -263,7 +268,9 @@ services:
 
   whisper:
     <<: *restart
-    image: rhasspy/wyoming-faster-whisper:latest
+    # The faster-whisper server is published as rhasspy/wyoming-whisper; the
+    # repo name wyoming-faster-whisper has no image on Docker Hub (404).
+    image: rhasspy/wyoming-whisper:3.9.1
     container_name: kira-whisper
     command: >
       --model ${WHISPER_MODEL:-small.en}
@@ -277,7 +284,7 @@ services:
 
   piper:
     <<: *restart
-    image: rhasspy/wyoming-piper:latest
+    image: rhasspy/wyoming-piper:2.5.4
     container_name: kira-piper
     command: >
       --voice ${PIPER_VOICE:-en_US-lessac-medium}

@@ -14,8 +14,12 @@
 
 FEDORA_VERSION ?= 44
 NVIDIA_DRIVER  ?= nvidia-open
+# Kernel-exact by design; must match the base image's kernel (PROGRESS.md "Version pins").
+AKMODS_TAG     ?= main-44-7.1.9-200.fc44
 IMAGE          ?= localhost/kira-appliance:latest
-BIB            ?= quay.io/centos-bootc/bootc-image-builder:latest
+# Upstream publishes no version tags for this tool, so it is pinned by the
+# digest tag it gives the current `latest` build.
+BIB            ?= quay.io/centos-bootc/bootc-image-builder:sha256-a829b782ecee4764edcac472d5672a76f20002143618fcfbd17dc1cc7319e642
 # Rootful on purpose: bootc-image-builder reads /var/lib/containers/storage, so
 # the build and the conversion have to share it.
 PODMAN         ?= sudo podman
@@ -31,6 +35,7 @@ image:
 	$(PODMAN) build \
 		--build-arg FEDORA_VERSION=$(FEDORA_VERSION) \
 		--build-arg NVIDIA_DRIVER=$(NVIDIA_DRIVER) \
+		--build-arg AKMODS_TAG=$(AKMODS_TAG) \
 		--tag $(IMAGE) \
 		--file $(CURDIR)/Containerfile \
 		$(ROOT)

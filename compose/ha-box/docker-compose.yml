@@ -23,6 +23,9 @@
 # holds for people who do not want a locked appliance. Do not run both.
 #
 #   cd compose/ha-box && docker compose up -d
+#
+# Image tags are pinned to exact releases; PROGRESS.md ("Version pins") carries
+# the audited set and the date it was last checked.
 
 name: kira-ha
 
@@ -33,7 +36,7 @@ services:
   # Home Assistant Container. On HA OS this is the operating system itself.
   homeassistant:
     <<: *restart
-    image: ghcr.io/home-assistant/home-assistant:stable
+    image: ghcr.io/home-assistant/home-assistant:2026.11.3
     container_name: kira-homeassistant
     network_mode: host
     volumes:
@@ -48,7 +51,7 @@ services:
 
   mosquitto:
     <<: *restart
-    image: eclipse-mosquitto:2
+    image: eclipse-mosquitto:2.0.23
     container_name: kira-mosquitto
     ports:
       - "1883:1883"
@@ -59,7 +62,7 @@ services:
 
   jellyfin:
     <<: *restart
-    image: lscr.io/linuxserver/jellyfin:latest
+    image: lscr.io/linuxserver/jellyfin:12.4ubu2604-ls61
     container_name: kira-jellyfin
     ports:
       - "8096:8096"

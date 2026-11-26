@@ -9,12 +9,16 @@
 
 ARG FEDORA_VERSION=44
 ARG NVIDIA_DRIVER=nvidia-open
+# Exact tag, not `main-44`: the suffix is the kernel the modules were built for.
+# Bump it to the `main-44-<kernel>` tag that matches the base image's kernel (see
+# PROGRESS.md "Version pins"); the vermagic check below is what catches a miss.
+ARG AKMODS_TAG=main-44-7.1.9-200.fc44
 
 # Prebuilt, signed kernel modules from Universal Blue, built for the stock Fedora
 # kernel. The RTX 3060 is Ampere, so the open modules are the right flavour
 # (`nvidia` is the proprietary one, for Maxwell through pre-Blackwell).
-FROM ghcr.io/ublue-os/akmods:main-${FEDORA_VERSION} AS akmods-common
-FROM ghcr.io/ublue-os/akmods-${NVIDIA_DRIVER}:main-${FEDORA_VERSION} AS akmods-nvidia
+FROM ghcr.io/ublue-os/akmods:${AKMODS_TAG} AS akmods-common
+FROM ghcr.io/ublue-os/akmods-${NVIDIA_DRIVER}:${AKMODS_TAG} AS akmods-nvidia
 
 # Fedora N-1 on purpose: Docker's Fedora repo trails a new release by weeks, and
 # the prebuilt modules target the current stable kernel for that release.
@@ -27,9 +31,11 @@ ARG NVIDIA_DRIVER
 # openssl, envsubst and the NVIDIA container stack. Everything else in the stack
 # is a container image.
 #
-# There are no version pins here on purpose: the image tag is the pin. A rebuild
-# is a deliberate act, and `bootc upgrade` only moves the box when a new image
-# exists — which is the whole point of the appliance (see the decision record).
+# No NEVRA pins here: the base image tag is the pin (see PROGRESS.md "Version
+# pins"). A rebuild is a deliberate act and `bootc upgrade` only moves the box
+# when a new image exists — which is the whole point of the appliance (see the
+# decision record). Pinned NEVRAs would also rot the moment Docker's Fedora repo
+# prunes an old build, which it does.
 
 COPY appliance/docker-ce.repo /etc/yum.repos.d/docker-ce.repo
 COPY appliance/nvidia-container-toolkit.repo /etc/yum.repos.d/nvidia-container-toolkit.repo
