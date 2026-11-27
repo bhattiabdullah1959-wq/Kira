@@ -40,24 +40,61 @@ EOF
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --name) NAME="$2"; shift 2 ;;
-    --mic) MIC="$2"; shift 2 ;;
-    --speaker) SPEAKER="$2"; shift 2 ;;
-    --wake-url) WAKE_URL="$2"; WAKE_URL="tcp://${WAKE_URL#tcp://}"; shift 2 ;;
-    --model) WAKE_MODEL="$2"; shift 2 ;;
-    --port) SATELLITE_PORT="$2"; shift 2 ;;
-    --yes) ASSUME_YES=1; shift ;;
-    --skip-packages) SKIP_PKGS=1; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "unknown option: $1" >&2; exit 2 ;;
+    --name)
+      NAME="$2"
+      shift 2
+      ;;
+    --mic)
+      MIC="$2"
+      shift 2
+      ;;
+    --speaker)
+      SPEAKER="$2"
+      shift 2
+      ;;
+    --wake-url)
+      WAKE_URL="$2"
+      WAKE_URL="tcp://${WAKE_URL#tcp://}"
+      shift 2
+      ;;
+    --model)
+      WAKE_MODEL="$2"
+      shift 2
+      ;;
+    --port)
+      SATELLITE_PORT="$2"
+      shift 2
+      ;;
+    --yes)
+      ASSUME_YES=1
+      shift
+      ;;
+    --skip-packages)
+      SKIP_PKGS=1
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown option: $1" >&2
+      exit 2
+      ;;
   esac
 done
 
-say()  { printf '\033[36m[kira]\033[0m %s\n' "$*"; }
+say() { printf '\033[36m[kira]\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m[kira]\033[0m %s\n' "$*" >&2; }
-die()  { printf '\033[31m[kira]\033[0m %s\n' "$*" >&2; exit 1; }
+die() {
+  printf '\033[31m[kira]\033[0m %s\n' "$*" >&2
+  exit 1
+}
 
-[ -n "$NAME" ] || { usage; die "--name is required (e.g. --name kitchen)"; }
+[ -n "$NAME" ] || {
+  usage
+  die "--name is required (e.g. --name kitchen)"
+}
 [ -n "$MIC" ] || MIC="default"
 [ -n "$SPEAKER" ] || SPEAKER="$MIC"
 HOME_DIR="$HOME"
@@ -88,7 +125,7 @@ if [[ "$WAKE_URL" == tcp://127.0.0.1:* ]]; then
   if [ ! -d "$HOME_DIR/wyoming-openwakeword" ]; then
     git clone --depth 1 https://github.com/rhasspy/wyoming-openwakeword.git "$HOME_DIR/wyoming-openwakeword"
   fi
-  ( cd "$HOME_DIR/wyoming-openwakeword" && script/setup >/dev/null )
+  (cd "$HOME_DIR/wyoming-openwakeword" && script/setup >/dev/null)
   mkdir -p "$HOME_DIR/wyoming-openwakeword/custom"
 
   if [ -f "$HOME_DIR/kira.tflite" ]; then
@@ -108,11 +145,11 @@ say "installing wyoming-satellite"
 if [ ! -d "$HOME_DIR/wyoming-satellite" ]; then
   git clone --depth 1 https://github.com/rhasspy/wyoming-satellite.git "$HOME_DIR/wyoming-satellite"
 fi
-( cd "$HOME_DIR/wyoming-satellite" && script/setup >/dev/null )
+(cd "$HOME_DIR/wyoming-satellite" && script/setup >/dev/null)
 
 # Silero VAD gives the satellite real end-of-speech detection instead of a timer.
-( cd "$HOME_DIR/wyoming-satellite" && .venv/bin/pip3 install --quiet 'pysilero-vad==1.0.0' ) \
-  || warn "pysilero-vad install failed; falling back to silence-timeout VAD"
+(cd "$HOME_DIR/wyoming-satellite" && .venv/bin/pip3 install --quiet 'pysilero-vad==1.0.0') ||
+  warn "pysilero-vad install failed; falling back to silence-timeout VAD"
 
 MIC_CMD="arecord -r 16000 -c 1 -f S16_LE -t raw -D ${MIC}"
 SND_CMD="aplay -r 22050 -c 1 -f S16_LE -t raw -D ${SPEAKER}"

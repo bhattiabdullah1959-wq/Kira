@@ -16,7 +16,10 @@ KEEP="${BACKUP_KEEP:-14}"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 OUT="$DIR/kira-$STAMP.sqlite3"
 
-[ -f "$DB" ] || { echo "backup: no database at $DB" >&2; exit 1; }
+[ -f "$DB" ] || {
+  echo "backup: no database at $DB" >&2
+  exit 1
+}
 mkdir -p "$DIR"
 
 DB="$DB" OUT="$OUT" python3 - <<'PY'
@@ -34,8 +37,11 @@ if check != "ok":
     raise SystemExit(f"backup: integrity check failed ({check})")
 PY
 
-# Keep the newest N; never delete anything that is not ours.
-ls -1t "$DIR"/kira-*.sqlite3 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do
+# Keep the newest N; never delete anything that is not ours. find rather than
+# `ls | tail`, so the pruning still works when $DIR is a NAS mount or a path with
+# spaces in it.
+find "$DIR" -maxdepth 1 -type f -name 'kira-*.sqlite3' -printf '%T@\t%p\n' 2>/dev/null |
+  sort -rn | tail -n +"$((KEEP + 1))" | cut -f2- | while read -r old; do
   rm -f -- "$old"
 done
 

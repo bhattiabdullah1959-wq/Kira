@@ -30,30 +30,36 @@ COMPOSE=(docker compose -f compose/ai-box/docker-compose.yml)
 . "$ROOT/scripts/env.sh"
 
 KIRA_TOKEN="$(env_val KIRA_TOKEN)"
-BRIDGE_PORT="$(env_val BRIDGE_PORT)";           BRIDGE_PORT="${BRIDGE_PORT:-8787}"
-OLLAMA_PORT="$(env_val OLLAMA_PORT)";           OLLAMA_PORT="${OLLAMA_PORT:-11434}"
+BRIDGE_PORT="$(env_val BRIDGE_PORT)"
+BRIDGE_PORT="${BRIDGE_PORT:-8787}"
+OLLAMA_PORT="$(env_val OLLAMA_PORT)"
+OLLAMA_PORT="${OLLAMA_PORT:-11434}"
 OLLAMA_BASE_URL="$(env_val OLLAMA_BASE_URL)"
-KIRA_BRAIN_MODEL="$(env_val KIRA_BRAIN_MODEL)"; KIRA_BRAIN_MODEL="${KIRA_BRAIN_MODEL:-hermes3:8b-64k}"
+KIRA_BRAIN_MODEL="$(env_val KIRA_BRAIN_MODEL)"
+KIRA_BRAIN_MODEL="${KIRA_BRAIN_MODEL:-hermes3:8b-64k}"
 
 BRIDGE="http://127.0.0.1:${BRIDGE_PORT}"
-say()  { printf '\033[36m[kira]\033[0m %s\n' "$*"; }
-die()  { printf '\033[31m[kira]\033[0m %s\n' "$*" >&2; exit 1; }
+say() { printf '\033[36m[kira]\033[0m %s\n' "$*"; }
+die() {
+  printf '\033[31m[kira]\033[0m %s\n' "$*" >&2
+  exit 1
+}
 
 set_mode() { # set_mode local|remote|paused [endpoint]
   local mode="$1" endpoint="${2:-}"
   curl -fsS -X PUT "$BRIDGE/api/brain" \
     -H "Authorization: Bearer ${KIRA_TOKEN:?KIRA_TOKEN missing from .env}" \
     -H "Content-Type: application/json" \
-    -d "{\"mode\":\"${mode}\",\"endpoint\":\"${endpoint}\"}" >/dev/null \
-    || die "bridge did not accept mode ${mode} (is it running? ${BRIDGE}/healthz)"
+    -d "{\"mode\":\"${mode}\",\"endpoint\":\"${endpoint}\"}" >/dev/null ||
+    die "bridge did not accept mode ${mode} (is it running? ${BRIDGE}/healthz)"
   say "bridge brain mode -> ${mode}"
 }
 
 warm() {
   say "warming ${KIRA_BRAIN_MODEL}"
   curl -fsS "http://127.0.0.1:${OLLAMA_PORT}/api/generate" \
-    -d "{\"model\":\"${KIRA_BRAIN_MODEL}\",\"keep_alive\":\"24h\"}" >/dev/null \
-    || say "warm-up failed; the first answer will be slower"
+    -d "{\"model\":\"${KIRA_BRAIN_MODEL}\",\"keep_alive\":\"24h\"}" >/dev/null ||
+    say "warm-up failed; the first answer will be slower"
 }
 
 ACTION="${1:-status}"
@@ -62,8 +68,8 @@ shift || true
 case "$ACTION" in
   status)
     curl -fsS "$BRIDGE/api/brain" \
-      -H "Authorization: Bearer ${KIRA_TOKEN}" | python3 -m json.tool 2>/dev/null \
-      || die "bridge not reachable at $BRIDGE"
+      -H "Authorization: Bearer ${KIRA_TOKEN}" | python3 -m json.tool 2>/dev/null ||
+      die "bridge not reachable at $BRIDGE"
     ;;
 
   on)

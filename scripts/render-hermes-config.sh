@@ -27,7 +27,10 @@ HA_HOST="${HA_HOST:-192.168.1.10}"
 
 TEMPLATE="config/hermes/config.yaml.tmpl"
 TARGET="config/hermes/config.yaml"
-[ -f "$TEMPLATE" ] || { echo "render-hermes: $TEMPLATE missing" >&2; exit 1; }
+[ -f "$TEMPLATE" ] || {
+  echo "render-hermes: $TEMPLATE missing" >&2
+  exit 1
+}
 
 : "${OLLAMA_BASE_URL:?OLLAMA_BASE_URL is not set (check .env)}"
 
@@ -36,16 +39,19 @@ command -v envsubst >/dev/null 2>&1 || {
   exit 1
 }
 
+# Single quotes on purpose: these are the placeholder names envsubst looks for,
+# not shell expansions to perform here.
+# shellcheck disable=SC2016
 SUBST='${OLLAMA_BASE_URL} ${KIRA_BRAIN_MODEL} ${KIRA_VISION_MODEL} ${HA_HOST}'
 
 # envsubst is a separate process and only sees exported values, so hand it the
 # four template variables explicitly — sourcing .env used to export them all.
 render() { # render TEMPLATE TARGET
   OLLAMA_BASE_URL="$OLLAMA_BASE_URL" \
-  KIRA_BRAIN_MODEL="$KIRA_BRAIN_MODEL" \
-  KIRA_VISION_MODEL="$KIRA_VISION_MODEL" \
-  HA_HOST="$HA_HOST" \
-    envsubst "$SUBST" < "$1" > "$2"
+    KIRA_BRAIN_MODEL="$KIRA_BRAIN_MODEL" \
+    KIRA_VISION_MODEL="$KIRA_VISION_MODEL" \
+    HA_HOST="$HA_HOST" \
+    envsubst "$SUBST" <"$1" >"$2"
   chmod 600 "$2"
 }
 

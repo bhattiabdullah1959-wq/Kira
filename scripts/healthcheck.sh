@@ -10,18 +10,29 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+# Everything below reads .env and config/ relative to the repo root; reporting on
+# whatever directory the caller happened to be in would be worse than not
+# reporting at all, so a failed cd ends the run.
+cd "$ROOT" || {
+  echo "healthcheck: cannot enter $ROOT" >&2
+  exit 2
+}
 
 # .env is read through the shared parser (see scripts/env.sh for why it is never
 # sourced).
 # shellcheck source=env.sh
 . "$ROOT/scripts/env.sh"
 
-BRIDGE_PORT="$(env_val BRIDGE_PORT)";     BRIDGE_PORT="${BRIDGE_PORT:-8787}"
-OLLAMA_PORT="$(env_val OLLAMA_PORT)";     OLLAMA_PORT="${OLLAMA_PORT:-11434}"
-FRIGATE_PORT="$(env_val FRIGATE_PORT)";   FRIGATE_PORT="${FRIGATE_PORT:-5000}"
-HERMES_URL="$(env_val HERMES_URL)";       HERMES_URL="${HERMES_URL:-http://127.0.0.1:8642}"
-HA_HOST="$(env_val HA_HOST)";             HA_HOST="${HA_HOST:-127.0.0.1}"
+BRIDGE_PORT="$(env_val BRIDGE_PORT)"
+BRIDGE_PORT="${BRIDGE_PORT:-8787}"
+OLLAMA_PORT="$(env_val OLLAMA_PORT)"
+OLLAMA_PORT="${OLLAMA_PORT:-11434}"
+FRIGATE_PORT="$(env_val FRIGATE_PORT)"
+FRIGATE_PORT="${FRIGATE_PORT:-5000}"
+HERMES_URL="$(env_val HERMES_URL)"
+HERMES_URL="${HERMES_URL:-http://127.0.0.1:8642}"
+HA_HOST="$(env_val HA_HOST)"
+HA_HOST="${HA_HOST:-127.0.0.1}"
 KIRA_TOKEN="$(env_val KIRA_TOKEN)"
 
 JSON=0
@@ -63,10 +74,10 @@ check() { # check <name> <url> <auth?> [jq-ish grep]
 core_failures=0
 check "bridge" "$BRIDGE/healthz" "" "ok" || core_failures=$((core_failures + 1))
 check "ollama" "$OLLAMA/api/tags" "" "models" || core_failures=$((core_failures + 1))
-check "hermes" "${HERMES_URL}/v1/capabilities" "auth" "capabilities" \
-  || core_failures=$((core_failures + 1))
-check "homeassistant" "http://${HA_HOST}:8123/api/" "auth" "API running" \
-  || core_failures=$((core_failures + 1))
+check "hermes" "${HERMES_URL}/v1/capabilities" "auth" "capabilities" ||
+  core_failures=$((core_failures + 1))
+check "homeassistant" "http://${HA_HOST}:8123/api/" "auth" "API running" ||
+  core_failures=$((core_failures + 1))
 
 # Non-core: reported, not fatal.
 check "frigate" "http://127.0.0.1:${FRIGATE_PORT}/api/version" "" "" || true

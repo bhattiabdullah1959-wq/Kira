@@ -7,8 +7,8 @@
 #   make qcow2      convert it into output/qcow2/disk.qcow2
 #   make run        boot that disk in QEMU (serial console, throwaway overlay)
 #   make check      validate the helper, the units, the TOML, the shell itself
-#                  (shellcheck + shfmt) and the release verdicts — no build
-#                  (test/run.sh against a stub engine)
+#                  (shellcheck + shfmt over appliance/ and scripts/) and the
+#                  release verdicts, no build (test/run.sh against a stub engine)
 #   make test       just the stub-engine scenarios
 #   make mutants    break the appliance thirteen ways; the suite must notice each
 #   make clean      remove output/
@@ -29,10 +29,14 @@ BIB            ?= quay.io/centos-bootc/bootc-image-builder:sha256-a829b782ecee47
 PODMAN         ?= sudo podman
 ROOT           ?= $(abspath $(CURDIR)/..)
 OUTPUT         ?= $(CURDIR)/output
-# Everything shell in this directory, for the lint step in `check`; test/bin/* are
-# the stubs. A new script or stub that is not listed here fails the "linted" count
-# against the directory listing at the bottom of this block.
-SHELL_FILES    := kira acceptance.sh checks.sh env.sh test/run.sh $(sort $(wildcard test/bin/*))
+# Everything shell in this directory, for the lint step in `check`, by wildcard
+# rather than by list: a new appliance script, suite file or stub is linted the
+# moment it appears, so the gate cannot be dodged by forgetting to add it here.
+SHELL_FILES    := kira $(sort $(wildcard *.sh) $(wildcard test/*.sh) $(wildcard test/bin/*))
+# The host-side scripts get the same gate. They are not in the image — the
+# appliance carries its own copy of env.sh — but they are the same kind of shell,
+# and two of the bugs this lint pass exists for were in this tree.
+HOST_SHELL     := $(sort $(wildcard $(ROOT)/scripts/*.sh) $(wildcard $(ROOT)/scripts/*/*.sh))
 OVMF           ?= /usr/share/OVMF/OVMF_CODE.fd
 # `make check STRICT=1` treats a missing tool as a failure instead of a skip.
 STRICT         ?= 0
@@ -205,11 +209,11 @@ check:
 			echo "  NOT EXECUTABLE: $$f (git records the mode; a stub that cannot run makes its command 'absent')" >&2; fail=1; \
 		fi; \
 	done; \
-	echo "== shellcheck + shfmt: the appliance's own shell"; \
+	echo "== shellcheck + shfmt: the appliance's shell and the host scripts"; \
 	if command -v shellcheck >/dev/null 2>&1 && command -v shfmt >/dev/null 2>&1; then \
-		shellcheck -x --source-path=SCRIPTDIR $(addprefix $(CURDIR)/,$(SHELL_FILES)) || fail=1; \
-		shfmt -i 2 -ci -d $(addprefix $(CURDIR)/,$(SHELL_FILES)) || fail=1; \
-		echo "  ok: $$(printf '%s\n' $(SHELL_FILES) | wc -l | tr -d ' ') shell files linted and formatted"; \
+		shellcheck -x --source-path=SCRIPTDIR $(addprefix $(CURDIR)/,$(SHELL_FILES)) $(HOST_SHELL) || fail=1; \
+		shfmt -i 2 -ci -d $(addprefix $(CURDIR)/,$(SHELL_FILES)) $(HOST_SHELL) || fail=1; \
+		echo "  ok: $(words $(SHELL_FILES) $(HOST_SHELL)) shell files linted and formatted"; \
 	else \
 		echo "  skip: shellcheck/shfmt not installed (tested with shellcheck 0.11.0, shfmt 3.14.1; STRICT=1 makes this fail)"; \
 		[ "$(STRICT)" = "1" ] && fail=1; \

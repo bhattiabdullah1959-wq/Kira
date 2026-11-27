@@ -1,3 +1,9 @@
+# shellcheck shell=bash
+#
+# No shebang on purpose: this file is only ever sourced (by the installers and
+# the scripts here), never executed, so the directive above rather than a #! line
+# tells the linter the dialect.
+#
 # One parser for .env, shared by the installers and the scripts in this folder.
 #
 # Sourced, never executed:
@@ -19,8 +25,14 @@ env_val() { # env_val KEY
   local v
   v="$(sed -n "s/^$1=//p" .env 2>/dev/null | tail -n1)"
   case "$v" in
-    \"*\") v="${v#\"}"; v="${v%\"}" ;;
-    \'*\') v="${v#\'}"; v="${v%\'}" ;;
+    \"*\")
+      v="${v#\"}"
+      v="${v%\"}"
+      ;;
+    \'*\')
+      v="${v#\'}"
+      v="${v%\'}"
+      ;;
   esac
   printf '%s\n' "$v"
 }
