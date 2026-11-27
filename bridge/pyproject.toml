@@ -1,3 +1,7 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# Explicit, because pytest-asyncio's default changed across the 1.x line: without this
+# the async fixtures' loop scope is whatever the installed version happens to default
+# to, so a lock bump could change test behaviour without touching a test.
+asyncio_default_fixture_loop_scope = "function"

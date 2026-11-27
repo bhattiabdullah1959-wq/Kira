@@ -36,7 +36,7 @@ demo rows and no Home Assistant. This is a development path: `vite dev` proxies
 
 ```bash
 python3 -m venv /tmp/kira-venv
-/tmp/kira-venv/bin/pip install -r bridge/requirements.txt -r bridge/requirements-dev.txt
+/tmp/kira-venv/bin/pip install --require-hashes -r bridge/requirements-dev.lock
 
 mkdir -p data/dev/drop data/dev/music
 export KIRA_TOKEN=$(openssl rand -hex 16)

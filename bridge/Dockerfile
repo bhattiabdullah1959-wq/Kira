@@ -7,13 +7,21 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-COPY requirements.txt ./
-# ffprobe validates imported audio; yt-dlp resolves YouTube search metadata for
-# the music router and the read-only YouTube skill. Neither downloads audio.
+# Installed from the hashed lock, not from the ranges in requirements.txt: the lock
+# names every transitive package, so two builds of this Dockerfile get the same
+# fastapi/starlette/pydantic set, and a wheel whose hash does not match cannot install.
+# Regenerate after editing requirements.txt (pip-tools 7.7.0, Python 3.12 — the same
+# version as this base image):
+#   pip-compile --generate-hashes --output-file=requirements.lock requirements.txt
+#   pip-compile --generate-hashes --output-file=requirements-dev.lock requirements-dev.txt
+COPY requirements.lock ./
+# ffprobe validates imported audio; yt-dlp (YouTube search metadata for the music
+# router and the read-only YouTube skill) is a Python dependency and is in the lock.
+# Neither downloads audio.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir -r requirements.txt yt-dlp
+    && pip install --no-cache-dir --require-hashes -r requirements.lock
 
 COPY kira_bridge ./kira_bridge
 

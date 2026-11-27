@@ -8,7 +8,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
  * bridge)"). These skip unless a dev stack is already running, because the panel
  * needs a bridge token that is only injected by the dev proxy:
  *
- *   python3 -m venv /tmp/kira-venv && /tmp/kira-venv/bin/pip install -r bridge/requirements.txt -r bridge/requirements-dev.txt
+ *   python3 -m venv /tmp/kira-venv && /tmp/kira-venv/bin/pip install --require-hashes -r bridge/requirements-dev.lock
  *   /tmp/kira-venv/bin/python scripts/seed-demo.py --db data/dev/kira.sqlite3
  *   KIRA_TOKEN=... KIRA_DB=$PWD/data/dev/kira.sqlite3 ... uvicorn kira_bridge.app:app --port 8765
  *   KIRA_DEV_BRIDGE_TOKEN=$KIRA_TOKEN npx vite --port 3000
