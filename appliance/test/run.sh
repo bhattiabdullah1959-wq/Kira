@@ -334,6 +334,19 @@ grep -qF '# a local alias edit' "$work/conf/aliases.yaml" \
 [ "$henv_before" = "$(sha256sum < "$work/state/hermes/.env")" ] \
   || bad "hermes .env changed although the .env it is built from did not"
 
+# The reason hermes's .env is rebuilt every boot, quoted from the function: adding
+# HASS_TOKEN later has to take effect on the next boot. This is that sentence as a
+# test — a token rotated in .env must reach the file hermes reads.
+name="prepare: a rotated HASS_TOKEN reaches hermes's environment"
+set_key HASS_TOKEN test-token-rotated
+run_cmd "$k" prepare
+want_rc 0
+want_not "generated"
+grep -q '^HASS_TOKEN=test-token-rotated$' "$work/state/hermes/.env" \
+  || bad "hermes .env still carries the previous HASS_TOKEN"
+grep -q '^HASS_TOKEN=test-token$' "$work/state/hermes/.env" \
+  && bad "hermes .env still has the old token as well as the new one"
+
 name="prepare: a changed .env reaches the rendered config"
 set_key KIRA_BRAIN_MODEL test-brain-64k
 run_cmd "$k" prepare
