@@ -100,6 +100,12 @@ services:
     <<: *restart
     build:
       context: ../../bridge
+      # `kira update` exports this from the tree it is building, so the image
+      # records which sources it came from and kira-acceptance can say whether
+      # the box has run a refresh. A plain dev build leaves it "none", which
+      # acceptance reports as unstamped rather than as current.
+      labels:
+        kira.sources: ${KIRA_BRIDGE_SOURCES:-none}
     container_name: kira-bridge
     depends_on:
       hermes:
@@ -299,6 +305,8 @@ services:
     <<: *restart
     build:
       context: ../../kira-core
+      labels:
+        kira.sources: ${KIRA_PANEL_SOURCES:-none}
     container_name: kira-core
     depends_on:
       - bridge

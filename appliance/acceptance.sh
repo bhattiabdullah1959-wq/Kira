@@ -151,36 +151,47 @@ fi
 # ---------------------------------------------------------- release freshness
 # kira.service starts whatever images are already in /var/lib/docker and never
 # builds, so a box that was upgraded but not refreshed keeps running the previous
-# bridge and panel, and nothing in those containers says so. Each image records a
-# hash of its sources at build time in /usr/local/share/kira/sources.sha (the
-# panel is a multi-stage build that keeps only dist/, so there is nothing inside
-# it to hash afterwards); this takes the same hash over the sources the appliance
-# ships and compares the two.
+# bridge and panel, and nothing in those containers says so. Each image carries a
+# kira.sources label — a hash of the sources it was built from, the Dockerfile
+# (and with it the base reference) included — which `kira update` computes from
+# the tree it builds and compose writes in as build.labels. This takes the same
+# hash over the sources the appliance ships and compares the two.
 #
 # A WARN, not a FAIL: a stale container still answers questions. It is just not
 # the one this image carries, and it is not getting this release's fixes.
 section "release freshness"
 
+image_label() { # image_label CONTAINER — the kira.sources label of the image it runs
+  local container="$1" image label
+  image="$(docker inspect -f '{{.Image}}' "$container" 2>/dev/null || true)"
+  [ -n "$image" ] || return 0
+  label="$(docker image inspect -f '{{index .Config.Labels "kira.sources"}}' "$image" 2>/dev/null || true)"
+  case "$label" in "<no value>"|none) label="" ;; esac
+  printf '%s' "$label"
+}
+
 freshness() { # freshness LABEL CONTAINER SHIPPED_TREE
-  local label="$1" container="$2" tree="$3" shipped running
+  local label="$1" container="$2" tree="$3" shipped built
   if ! command -v docker >/dev/null 2>&1; then
     todo "$label: docker CLI not available, sources cannot be compared"
     return
   fi
-  if [ "$(docker inspect -f '{{.State.Status}}' "$container" 2>/dev/null)" != running ]; then
-    todo "$label: $container is not running, so its sources cannot be compared"
+  # A stopped container still has an image, so the comparison does not need the
+  # stack to be up — only the container to exist.
+  if ! docker inspect -f '{{.Image}}' "$container" >/dev/null 2>&1; then
+    todo "$label: $container does not exist, so its image cannot be compared"
     return
   fi
   shipped="$(sh "$tree/stamp.sh" 2>/dev/null || true)"
-  running="$(docker exec "$container" cat /usr/local/share/kira/sources.sha 2>/dev/null || true)"
-  if [ -z "$running" ]; then
-    warn "$label: the running image carries no source stamp — built before this release, so run: kira update"
+  built="$(image_label "$container")"
+  if [ -z "$built" ]; then
+    warn "$label: the image behind $container carries no source stamp — built before this release or without kira update; run: kira update"
   elif [ -z "$shipped" ]; then
     warn "$label: could not hash the shipped sources at $tree, comparison skipped"
-  elif [ "$running" = "$shipped" ]; then
-    ok "$label runs the sources this release ships (${shipped:0:8}…)"
+  elif [ "$built" = "$shipped" ]; then
+    ok "$label image was built from the sources this release ships (${shipped:0:8}…)"
   else
-    warn "$label image predates the shipped sources (running ${running:0:8}…, release ${shipped:0:8}…) — run: kira update"
+    warn "$label image predates the shipped sources (built ${built:0:8}…, release ${shipped:0:8}…) — run: kira update"
   fi
 }
 

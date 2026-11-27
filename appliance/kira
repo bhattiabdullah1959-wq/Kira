@@ -198,8 +198,17 @@ update() {
   command -v docker >/dev/null 2>&1 || die "docker is not installed"
   local compose=(docker compose -f "$COMPOSE_FILE") before after
 
+  # Stamp the images with a hash of the sources they are built from — the
+  # Dockerfiles included, so a base bump counts — which compose carries in as
+  # build.labels. kira-acceptance compares that label with the shipped tree to
+  # catch a box that was upgraded but never refreshed.
+  KIRA_BRIDGE_SOURCES="$(sh "$KIRA/bridge/stamp.sh")" || die "could not hash the bridge sources"
+  KIRA_PANEL_SOURCES="$(sh "$KIRA/kira-core/stamp.sh")"  || die "could not hash the panel sources"
+  export KIRA_BRIDGE_SOURCES KIRA_PANEL_SOURCES
+
   before="$(built_ids)"
   log "rebuilding bridge and kira-core from the sources in this release"
+  log "sources: bridge ${KIRA_BRIDGE_SOURCES:0:8}…, panel ${KIRA_PANEL_SOURCES:0:8}…"
   "${compose[@]}" build || die "build failed — the running containers were left untouched"
   after="$(built_ids)"
 

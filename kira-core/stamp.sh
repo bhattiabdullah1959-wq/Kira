@@ -8,22 +8,24 @@
 # container says so. Timestamps cannot answer that — file mtimes inside a bootc
 # image are build metadata, not source dates — so this compares content.
 #
-# Called from two places, on the same inputs:
-#   the image build   kira-core/Dockerfile, build stage (sources + node_modules)
+# Called from two places, over the same tree:
+#   kira update       before `docker compose build`, which carries the value into
+#                     the image as the kira.sources label (compose build.labels)
 #   kira-acceptance   /usr/share/kira/kira-core (the sources this release ships)
-# The image records the hash in /usr/local/share/kira/sources.sha, because its
-# runtime stage is nginx and carries only dist/ — there are no sources inside it
-# to hash later.
+# Equal values mean the image was built from these sources; different ones mean it
+# predates them, i.e. `kira update` has not run since the upgrade.
 #
-# Hashed: the files that decide what the panel serves — package.json and its lock,
-# the HTML entry, the build configs, nginx.conf and the container entrypoint, plus
-# src/, public/ and docker-entrypoint.d/. Not hashed: node_modules, dist/, the
-# e2e tests and their configs, which either are rebuilt or never reach the box.
+# Hashed: the Dockerfile (its FROM line is the node/nginx base, so a base bump is
+# a stamp change) and the files that decide what the panel serves — package.json
+# and its lock, the HTML entry, the build configs, nginx.conf and the container
+# entrypoint, plus src/, public/ and docker-entrypoint.d/. Not hashed:
+# node_modules, dist/, the e2e tests and their configs, which either are rebuilt
+# or never reach the box.
 set -eu
 cd "$(dirname "$0")"
 
 {
-  sha256sum package.json package-lock.json index.html tsconfig.json \
+  sha256sum Dockerfile package.json package-lock.json index.html tsconfig.json \
             vite.config.ts postcss.config.js tailwind.config.js nginx.conf
   for d in src public docker-entrypoint.d; do
     [ -d "$d" ] || continue
