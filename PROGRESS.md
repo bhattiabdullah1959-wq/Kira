@@ -30,6 +30,7 @@ else is listed under "Not verified" and never described as working.
 | Version pins | every container on an exact release tag, plus a kernel-exact akmods tag and a digest tag for BIB | 14 manifest lookups, all HTTP 200; a bogus tag returns 404, so the check discriminates |
 | Appliances | `appliance/Containerfile`, 3 systemd units, `config.toml`, qcow2 target, `kira-acceptance` | `make check` green; image **not built** |
 | Guards | `make check` covers unit names, compose mount paths, `.dockerignore`, `.env.example` sourcing + JSON, single `.env` parser and its sourcing | 8 negative tests, each fails with the expected single reason |
+| Installer media root | `install-ai-box.sh` resolves `KIRA_MEDIA_ROOT` once and uses that one value for the existence check, the folder creation and the log line | stage-5 run (3 cases, HEAD vs fixed), below |
 
 Stage-2 evidence (`install-ha-box.sh`, HA API stubbed to answer "API running"):
 
@@ -87,6 +88,24 @@ The old code made it worse than plain staleness: `config/hermes/.env` was rewrit
 every run, so `HASS_URL` moved to the new `HA_HOST` while `config.yaml`'s plugin URL kept
 the old one — two components disagreeing about where Home Assistant lives.
 
+Stage-5 evidence (`install-ai-box.sh` run end to end on HEAD and on the fixed tree, same
+stubs as stage 4; only the media-root section differs between them):
+
+```
+defaults of KIRA_MEDIA_ROOT in the installer:  HEAD 2 lines, fixed 1 line
+
+A. KIRA_MEDIA_ROOT=<existing dir>
+   HEAD  exit 0  media root: <dir> (frigate recordings, music, drop, movies)
+                 dirs created: drop frigate movies music
+   fixed exit 0  identical
+B. KIRA_MEDIA_ROOT=<path that does not exist>
+   HEAD  exit 1  KIRA_MEDIA_ROOT=<path> does not exist. Mount the 4 TB disk there ...
+   fixed exit 1  identical message
+C. KIRA_MEDIA_ROOT blank in .env
+   HEAD  exit 1  KIRA_MEDIA_ROOT=/srv/media does not exist. ...
+   fixed exit 1  identical            <- the single default still applies
+```
+
 ## Next (in order)
 
 1. **Fix the remaining P1/P2 bugs** (below), one commit each, each with a run to show.
@@ -99,8 +118,6 @@ the old one — two components disagreeing about where Home Assistant lives.
 
 ## Broken / not verified
 
-- `install-ai-box.sh` duplicates the media-root default (`KIRA_MEDIA_ROOT` is already
-  resolved above it). Cosmetic. → P2-1.
 - `scripts/healthcheck.sh` writes a fixed `/tmp/kira-hc-body`; concurrent runs collide. → P2-2.
 - **The appliance image has never been built**, so nothing in `appliance/` has run in a
   real image: units, symlinked state layout, NVIDIA modules, `kira-acceptance`.
@@ -136,6 +153,10 @@ the old one — two components disagreeing about where Home Assistant lives.
   `appliance/env.sh` shipped at `/usr/local/lib/kira/env.sh` for the image (that tree
   ships separately and does not include `scripts/`). `make check` fails on a duplicate
   definition, a missing source line, or a script that sources `.env`.
+- **2026-11-27 — a value gets one default, in one place.** `KIRA_MEDIA_ROOT` was defaulted
+  in the "read every value once" block and again above the media-root check; the second
+  copy could disagree with the first (and with what compose interpolates). The existence
+  check, the `mkdir` and the log line now all use the single resolved `$KIRA_MEDIA_ROOT`.
 - **2026-11-27 — the installer renders `config/hermes/config.yaml` on every run**, not only
   when the file is missing, and calls `scripts/render-hermes-config.sh` rather than keeping
   a second `envsubst` line of its own. `config.yaml` is generated output; the template is

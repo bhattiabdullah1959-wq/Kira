@@ -172,13 +172,14 @@ fi
 say "creating data directories"
 mkdir -p data/bridge config/wakeword
 
-MEDIA_ROOT="${KIRA_MEDIA_ROOT:-/srv/media}"
-if [ ! -d "$MEDIA_ROOT" ]; then
-  die "KIRA_MEDIA_ROOT=$MEDIA_ROOT does not exist. Mount the 4 TB disk there (or set KIRA_MEDIA_ROOT in .env) before installing."
+# KIRA_MEDIA_ROOT already carries its /srv/media default from the block above; do
+# not default it a second time here, or the two answers can drift apart.
+if [ ! -d "$KIRA_MEDIA_ROOT" ]; then
+  die "KIRA_MEDIA_ROOT=$KIRA_MEDIA_ROOT does not exist. Mount the 4 TB disk there (or set KIRA_MEDIA_ROOT in .env) before installing."
 fi
-mkdir -p "$MEDIA_ROOT/music" "$MEDIA_ROOT/drop" "$MEDIA_ROOT/frigate" "$MEDIA_ROOT/movies" \
-  || die "cannot create media folders under $MEDIA_ROOT; mount the 4 TB disk there and make it writable by $USER."
-say "media root: $MEDIA_ROOT (frigate recordings, music, drop, movies)"
+mkdir -p "$KIRA_MEDIA_ROOT/music" "$KIRA_MEDIA_ROOT/drop" "$KIRA_MEDIA_ROOT/frigate" "$KIRA_MEDIA_ROOT/movies" \
+  || die "cannot create media folders under $KIRA_MEDIA_ROOT; mount the 4 TB disk there and make it writable by $USER."
+say "media root: $KIRA_MEDIA_ROOT (frigate recordings, music, drop, movies)"
 chmod 700 data || true
 
 # --------------------------------------------------------- hermes config file
