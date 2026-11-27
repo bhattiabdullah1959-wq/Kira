@@ -289,33 +289,32 @@ want "predates the shipped sources"; want "while kira-ai-kira-core is"
 # ==========================================================================
 # The stubs themselves: a guard that nothing runs is only a comment
 # ==========================================================================
-# Each stub must refuse a call it does not model, with exit 2. The scenarios above
-# only ever make modelled calls, so without this a stub could quietly go back to
-# answering everything — which is exactly how curl came to return 200 to a URL
-# with a typo in it. What stops a stub from being over-strict is the rest of the
-# suite: those runs need the modelled answers, so a stub that fails everything
-# fails them.
+# Each stub must exit 2 on a call it does not model. The verdict runs above only
+# make modelled calls, so nothing else would notice a deleted guard; over-strict
+# stubs are caught by those same runs, which need their answers.
 #
-# envsubst is not here: it is a filter, every input is valid, and it has no
-# "does not model" to refuse.
+# One case per dispatch layer an appliance call goes through. envsubst is absent
+# on purpose: it is a filter, every input is valid, and there is no "does not
+# model" to refuse.
 guard() { # guard STUB ARGS...
   local stub="$1"; shift
-  scenarios=$((scenarios + 1))
-  reported=0
   name="guard: $stub refuses '$*'"
-  out=$("$here/bin/$stub" "$@" 2>&1); rc=$?
-  [ "$rc" = 2 ] || bad "exit $rc, wanted 2 (a stub that answers this makes the suite lie)"
+  run_cmd "$here/bin/$stub" "$@"
+  want_rc 2
 }
 
-guard docker ps
-guard docker compose logs kira-bridge
-guard docker image inspect -f '{{.RepoTags}}' kira-ai-bridge
-guard curl http://127.0.0.1:9999/
-guard curl -I "http://127.0.0.1:$bridge_port/healthz"
-guard systemctl is-enabled nginx.service
-guard bootc status --verbose
-guard mountpoint -q /mnt/elsewhere
-guard nvidia-smi --query-gpu=name
+guard docker ps                                                 # top-level command
+guard docker compose logs kira-bridge                           # compose subcommand
+guard docker image inspect -f '{{.RepoTags}}' kira-ai-bridge    # image format
+guard docker inspect -f '{{.Name}}' kira-bridge                 # container format
+guard curl http://127.0.0.1:9999/                               # URL
+# An allowed URL, so this case can only fail on the flag: the stub parses flags
+# before it looks at the URL.
+guard curl -I "http://127.0.0.1:$bridge_port/healthz"           # flag
+guard systemctl is-enabled nginx.service                        # unit name
+guard bootc status --verbose                                    # subcommand
+guard mountpoint -q /mnt/elsewhere                              # path
+guard nvidia-smi --query-gpu=name                               # argument
 
 # ==========================================================================
 if [ "$fails" -eq 0 ]; then
