@@ -276,7 +276,7 @@ docker exec kira-ollama ollama ps  # model loaded, context, GPU/CPU split
 
 ## What is verified, and what is not
 
-Built and tested here: the bridge's routing, auth and degradation paths (21
+Built and tested here: the bridge's routing, auth and degradation paths (89
 Python tests), the panel's TypeScript build, and its rendered layout, console
 cleanliness and accessibility in a headless browser at desktop and phone widths.
 The theme passes WCAG AA on every text pair.
