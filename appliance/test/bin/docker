@@ -15,10 +15,9 @@
 #   norecreate-<service>
 #                      leave that container running the image it already ran
 #
-# Written on purpose so that "the build produced a new image" and "the container
-# was recreated" are separate facts: the first version of these tests seeded the
-# container with the new image, which made the recreate and leave-in-place cases
-# indistinguishable and let two scenarios pass for the wrong reason.
+# "The build produced a new image" and "the container was recreated" are separate
+# facts on purpose: seeding the container with the new image is how an earlier
+# version of these tests made the recreate and leave-in-place cases identical.
 set -u
 d="${DOCKER_STUB_DIR:?DOCKER_STUB_DIR must point at the stub state directory}"
 id() { printf 'sha256:%s\n' "$(printf "$1%.0s" {1..64})"; }
@@ -49,7 +48,6 @@ case "$cmd" in
     while [ $# -gt 0 ]; do case "$1" in -f) shift 2 ;; *) break ;; esac; done
     sub="${1:-}"
     case "$sub" in
-      images) exit 0 ;;
       build)
         [ -f "$d/build-fail" ] && exit 1
         id b > "$d/img.kira-ai-bridge"
@@ -67,8 +65,6 @@ case "$cmd" in
           || cp "$d/img.kira-ai-bridge" "$d/ctr.kira-bridge"
         [ -f "$d/absent-panel" ] || [ -f "$d/norecreate-panel" ] \
           || cp "$d/img.kira-ai-kira-core" "$d/ctr.kira-core"
-        # the two services the appliance runs from pinned images, untouched here
-        id 9 > "$d/ctr.kira-ollama"; id 9 > "$d/ctr.kira-hermes"
         exit 0 ;;
     esac ;;
 esac

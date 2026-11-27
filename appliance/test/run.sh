@@ -9,7 +9,8 @@
 # looking at. So the questions are asked here against a stub engine, for every
 # state a box can be in, and each command's verdict is asserted.
 #
-#   ./run.sh        run everything, one line per scenario
+#   ./run.sh        silent when everything agrees; prints what disagreed when
+#                   something does, and keeps the prepared state as evidence
 #   make check      runs this too
 #
 # Nothing here needs an engine, root, or a build: appliance/test/bin/docker
@@ -25,13 +26,10 @@ set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/kira-check.XXXXXX")
-# KIRA_TEST_KEEP=1 leaves the prepared state and the rewritten scripts behind, for
-# when a scenario disagrees and the output alone is not enough.
-if [ -n "${KIRA_TEST_KEEP:-}" ]; then
-  echo "run.sh: keeping $work" >&2
-else
-  trap 'rm -rf "$work"' EXIT
-fi
+# A passing run leaves nothing behind. A failing one keeps the prepared state —
+# the rewritten scripts, the stub files, prepare's log — because that is the
+# evidence, and deleting it is how a mystery becomes a guess.
+trap '[ "${fails:-0}" -eq 0 ] && rm -rf "$work" || echo "run.sh: kept $work" >&2' EXIT
 
 stub=$work/stub
 export DOCKER_STUB_DIR=$stub
@@ -121,17 +119,24 @@ healthy() {
 # --- assertions ------------------------------------------------------------
 fails=0
 scenarios=0
+reported=0
 name=
 out=
 rc=0
 bad() {
   printf '  FAIL  %s: %s\n' "$name" "$*" >&2
   fails=$((fails + 1))
-  [ -n "${KIRA_TEST_VERBOSE:-}" ] && dump
+  # The assertion says what was expected; the command's own FAIL/WARN lines say
+  # what happened. Printed once per run, not once per failed assertion.
+  if [ "$reported" = 0 ]; then
+    printf '%s\n' "$out" | grep -E '^ +(FAIL|WARN) ' | sed 's/^ */        /' >&2
+    reported=1
+  fi
   return 0
 }
 run_cmd() {
   scenarios=$((scenarios + 1))
+  reported=0
   out=$("$@" 2>&1); rc=$?
   # Every report truncates image IDs on purpose: 8 characters for a hash, 12 for
   # an ID. A full one appearing means a caller stopped using release_short.
@@ -145,7 +150,6 @@ want_not() { case "$out" in *"$1"*) bad "output should not mention: $1" ;; esac;
 want_n()   { # want_n WHAT PATTERN COUNT
   local n; n=$(printf '%s\n' "$out" | grep -cE "$2")
   [ "$n" = "$3" ] || bad "$1: $n, wanted $3"; }
-dump()     { printf '%s\n' "$out" | sed 's/^/        /'; }
 
 # ==========================================================================
 # kira verify — one PASS/FAIL line per fact, exit 1 if anything is off

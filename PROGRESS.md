@@ -1040,9 +1040,10 @@ The engine is `appliance/test/bin/docker`: `img.<tag>`, `label.<tag>`, `ctr.<nam
 earlier version seeded the container with the new image, which silently collapsed “compose
 recreated it” and “compose left it”. The other stubs (`curl`, `systemctl`, `mountpoint`,
 `nvidia-smi`, `bootc`) answer as a healthy box so the acceptance report reaches its release
-section. `envsubst` is a stand-in: `kira prepare` renders its templates with gettext's version,
-which the image has and this machine does not, so the suite substitutes `$VAR`/`${VAR} itself —
-prepare's rendering is not what this suite is about, and the report on a real box checks it.
+section. `envsubst` delegates rather than replaces: `kira prepare` renders with gettext's version, so the
+wrapper looks along `PATH` for a real one and execs it, falling back to `$VAR`/`${VAR}
+substitution only where gettext is absent. A stand-in that always won would mean the suite
+tested the stand-in.
 
 The scripts are not modified to be testable: `run.sh` copies them with `/usr/share/kira`,
 `/var/lib/kira` and `/etc/kira` redirected into a temp directory, and refuses to continue if
@@ -1067,6 +1068,15 @@ kira: verify always passes the state check  → update: … but its state is 'ex
 
 That last one is the sharing working as intended: mutating the copy in `kira` broke `kira
 update`, which now reads the same function.
+
+Review of the suite itself (fresh eyes, same day) cut three things that were not earning their
+place: a `compose images` branch no scenario reached (kira only mentions that command in a
+comment), two container writes in `up` that `kira update` never looks at, and two environment
+knobs — `KIRA_TEST_KEEP` and `KIRA_TEST_VERBOSE` — that existed only for whoever was debugging.
+The knobs are gone and the behaviour is unconditional: a failing run prints the command's own
+FAIL/WARN lines under each broken assertion (once, not once per assertion) and keeps the prepared
+temporary directory, and a passing run deletes it. A test that keeps evidence only when asked is
+a test whose first failure has no evidence.
 
 Still not covered, and not hidden: no engine, so nothing here proves `docker image inspect`
 returns real labels or that `compose up` recreates anything; the GPU, `--ask` and bootc-rollback
