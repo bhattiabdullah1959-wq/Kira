@@ -1078,6 +1078,26 @@ FAIL/WARN lines under each broken assertion (once, not once per assertion) and k
 temporary directory, and a passing run deletes it. A test that keeps evidence only when asked is
 a test whose first failure has no evidence.
 
+Two guards keep the suite honest about itself. The stub `docker` exits 2 on anything it does not
+model — `ps`, `compose logs`, an inspect format it does not know — instead of returning success,
+because an unimplemented command that succeeds reads as “no such image” and can satisfy a check
+that should have failed; the old `image inspect` fallback, which answered any unknown `-f`
+template with the image ID, was that same defect in miniature. And `make check` refuses a
+non-executable file in `appliance/test/bin`: git records the mode, and a stub that cannot run
+makes its command look absent. Both were proven by breaking them, not by passing:
+
+```
+stub docker ps                              → exit 2, "stub docker: not implemented: ps"
+stub docker image inspect -f {{.RepoTags}}  → exit 2
+stub docker compose logs kira-bridge        → exit 2
+inspect) renamed so the stub lacks it       → suite exit 1: verify: everything matches:
+                                              PASS lines 2, wanted 6; FAIL lines 4, wanted 0
+chmod -x appliance/test/bin/curl            → NOT EXECUTABLE … check: FAILED (make exit 2)
+```
+
+The sabotage case is the one that matters: with `inspect` unimplemented, `kira verify` printed
+four failures instead of six passes, so the stub's silence could not pass as an answer.
+
 Still not covered, and not hidden: no engine, so nothing here proves `docker image inspect`
 returns real labels or that `compose up` recreates anything; the GPU, `--ask` and bootc-rollback
 branches are skipped by the stubs; and `envsubst` is not the real one. Those are the on-box

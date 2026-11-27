@@ -191,6 +191,14 @@ check:
 			|| { echo "  NOT SOURCED: appliance/$$s does not source /usr/local/lib/kira/checks.sh" >&2; fail=1; }; \
 	done; \
 	echo "  ok: kira and kira-acceptance share one release check"; \
+	echo "== every stub in appliance/test/bin must be executable"; \
+	for f in "$(CURDIR)"/test/bin/*; do \
+		if [ -x "$$f" ]; then \
+			echo "  ok: $$(basename "$$f")"; \
+		else \
+			echo "  NOT EXECUTABLE: $$f (git records the mode; a stub that cannot run makes its command 'absent')" >&2; fail=1; \
+		fi; \
+	done; \
 	echo "== the three commands agree, against a stub engine"; \
 	bash "$(CURDIR)/test/run.sh" || fail=1; \
 	echo "== every KIRA unit name mentioned in the repo must exist"; \
