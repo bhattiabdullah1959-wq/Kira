@@ -866,16 +866,35 @@ B. only one tag moved    bridge:    aaaaaaaaaaaa -> 111111111111
                          kira-core: cccccccccccc -> cccccccccccc
 C. neither moved         bridge:    aaaaaaaaaaaa -> aaaaaaaaaaaa
                          kira-core: cccccccccccc -> cccccccccccc
-                         kira: neither image changed: the sources match what is already built
 D. first build           bridge:    none -> 111111111111
                          kira-core: none -> 222222222222
-                         kira: neither tag existed before the build: this is a first build
 ```
 
 B is the case the old line could not show and the state a half-failed update leaves behind —
 see “What a failed `kira update` leaves behind”. The “images rebuilt: …” line that earlier
 stages' evidence quotes is gone; it compared container images, which is why it always reported
 no change.
+
+Stage-18 review, fresh eyes (2026-11-27):
+
+1. **The tag ID is the right measure, and it is worth being precise about what it measures.**
+   It answers “did the build produce a different image for this service”, which is the question
+   a one-tag move asks. It is also exactly what `compose up` will start and what `verify_running`
+   then compares against, so the two lines bracket the switch from both sides. What it does not
+   answer is whether the image is *right* — that is `verify_stamp`'s hash, and the two are
+   consistent: the stamp is part of the image config, so a source change moves the stamp and
+   with it the tag ID. A missing tag before the first build reads `none`; that is a state, not
+   a failure.
+2. **Two of the three lines were unnecessary, and one over-claimed.** The report printed extra
+   sentences for “nothing moved” and “first build”, neither of which told the reader anything
+   the `->` lines had not already said. The “nothing moved” sentence also asserted “the sources
+   match what is already built” — a cause inferred from a tag that did not move, which is the
+   same over-claiming the previous review removed from the container messages. Both are gone;
+   the two `->` lines are the whole report.
+3. **A latent trap went with them.** The old “nothing changed” branch compared the *truncated*
+   IDs it printed (12 hex characters). Harmless at that width, but comparing a display value is
+   the kind of thing that becomes wrong later; with the branch gone, shortening is purely
+   cosmetic and the comment now says so.
 
 ## Next (in order)
 

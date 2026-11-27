@@ -192,7 +192,7 @@ models() {
 # matched and hid every rebuild. Per service on purpose: one sorted list across the
 # stack showed that something moved, never which one — and a build that moved only one
 # tag is exactly the state a half-failed update leaves behind.
-service_image_id() { # service_image_id IMAGE
+service_image_id() { # service_image_id IMAGE — shortened for display only, nothing compares it
   docker image inspect -f '{{.Id}}' "$1" 2>/dev/null | sed 's/^sha256://' | cut -c1-12 || true
 }
 
@@ -265,14 +265,12 @@ update() {
   panel_after="$(service_image_id kira-ai-kira-core)"
 
   # One line per service, so a build that moved only one tag is visible instead of
-  # averaged away. "none" means the tag did not exist before the build.
+  # averaged away. "none" means the tag did not exist before the build. That is the
+  # whole report: "aaaa -> aaaa" and "none -> 1111" say "nothing moved" and "first
+  # build" by themselves, and the summary sentence this used to print claimed the
+  # sources matched — a cause that a tag that did not move does not establish.
   log "bridge:    ${bridge_before:-none} -> ${bridge_after:-none}"
   log "kira-core: ${panel_before:-none} -> ${panel_after:-none}"
-  if [ -z "$bridge_before$panel_before" ]; then
-    log "neither tag existed before the build: this is a first build"
-  elif [ "$bridge_before" = "$bridge_after" ] && [ "$panel_before" = "$panel_after" ]; then
-    log "neither image changed: the sources match what is already built"
-  fi
 
   # Before anything switches over: the build.labels hand-off is the one link here
   # that cannot be checked from inside this repo, so check its result.
