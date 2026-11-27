@@ -9,6 +9,7 @@
 #   make check      validate the helper, the units, the TOML and the release
 #                  verdicts — no build (test/run.sh against a stub engine)
 #   make test       just the stub-engine scenarios
+#   make mutants    break the appliance ten ways; the suite must notice each
 #   make clean      remove output/
 #
 # Needs: podman, sudo, make, and about 15 GB of free disk. qemu-system-x86_64
@@ -31,7 +32,7 @@ OVMF           ?= /usr/share/OVMF/OVMF_CODE.fd
 # `make check STRICT=1` treats a missing tool as a failure instead of a skip.
 STRICT         ?= 0
 
-.PHONY: image qcow2 run check test clean
+.PHONY: image qcow2 run check test mutants clean
 
 image:
 	$(PODMAN) build \
@@ -218,6 +219,12 @@ check:
 # the last thing `make check` runs.
 test:
 	@bash $(CURDIR)/test/run.sh
+
+# Does the suite notice when the appliance breaks? Each mutation is applied to a
+# temporary copy, the suite must fail, and the file is restored from the pristine
+# tree afterwards. Slow (ten suite runs), so not part of `make check`.
+mutants:
+	@python3 $(CURDIR)/test/mutants.py
 
 clean:
 	rm -rf $(OUTPUT)
