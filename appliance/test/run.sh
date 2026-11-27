@@ -49,6 +49,12 @@ cp -R "$repo/bridge"    "$work/share/kira/bridge"
 cp -R "$repo/kira-core" "$work/share/kira/kira-core"
 
 # Test values only: no secret from any real deployment appears in this repo.
+# The ports are named once and used twice — in the .env the report reads and in
+# the list of URLs the curl stub will answer — so the stub cannot be lenient
+# about a URL the report no longer asks for.
+bridge_port=8787
+panel_port=8088
+ha_host=127.0.0.1
 cat > "$work/conf/.env" <<EOF
 KIRA_TOKEN=test-token
 KIRA_HERMES_KEY=test-key
@@ -56,12 +62,18 @@ SEARXNG_SECRET=test-secret
 PUID=$(id -u)
 PGID=$(id -g)
 KIRA_MEDIA_ROOT=$work/srv/media
-BRIDGE_PORT=8787
-DASHBOARD_PORT=8088
-HA_HOST=127.0.0.1
+BRIDGE_PORT=$bridge_port
+DASHBOARD_PORT=$panel_port
+HA_HOST=$ha_host
 HASS_TOKEN=test-token
 EOF
 chmod 600 "$work/conf/.env"
+
+# What the stubs are allowed to answer. Each stub exits 2 on anything outside its
+# list, because a stub that answers anything makes every wrong URL, unit name and
+# argument pass.
+export STUB_URLS="http://127.0.0.1:$bridge_port/healthz http://127.0.0.1:$bridge_port/v1/chat/completions http://127.0.0.1:$panel_port/ http://$ha_host:8123/api/"
+export STUB_MEDIA="$work/srv/media"
 
 # The scripts hardcode /usr/share/kira and friends; redirect the copies, and
 # refuse to run if the redirect stops matching, because a silently unrewritten
@@ -200,6 +212,10 @@ run_cmd "$a"
 want_rc 0; want "RESULT: pass"; want "0 failed"; want "0 warned"
 want "image was built from the sources this release ships"
 want "runs the image its tag points at"
+# Positive assertions, not just "nothing failed": these are the lines the mountpoint
+# and systemctl stubs have to produce, so a stub asked something it does not model
+# turns a PASS into a SKIP or a FAIL here instead of passing quietly.
+want "is a mount point"; want "kira.service is enabled"; want "systemd reached running"
 
 name="acceptance: bridge image carries no stamp"; stub_reset; healthy; label kira-ai-bridge none
 run_cmd "$a"

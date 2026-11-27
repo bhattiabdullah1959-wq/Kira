@@ -1,4 +1,13 @@
 #!/usr/bin/env bash
-# No GPU: the acceptance report skips the GPU check instead of failing, which is
-# the branch this machine can prove. A GPU present is not modelled.
+# No GPU: the report then skips its GPU check instead of failing, which is the
+# branch this machine can prove. A card present is not modelled.
+#
+# With no arguments this exits 1 — "no card" — and that is the whole answer. Any
+# argument is something the suite has not modelled, so it exits 2 and says so
+# rather than letting a wrong query look like absent hardware.
+set -u
+if [ $# -ne 0 ]; then
+  printf 'stub nvidia-smi: not implemented: %s\n' "$*" >&2
+  exit 2
+fi
 exit 1

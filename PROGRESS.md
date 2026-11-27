@@ -1098,6 +1098,32 @@ chmod -x appliance/test/bin/curl            → NOT EXECUTABLE … check: FAILED
 The sabotage case is the one that matters: with `inspect` unimplemented, `kira verify` printed
 four failures instead of six passes, so the stub's silence could not pass as an answer.
 
+The same rule then reached the other stubs, which had the same defect in a worse form: `curl`
+returned 200 to every URL, `systemctl` said `enabled` to every unit name, `bootc` answered every
+invocation, and `mountpoint` confirmed every path. Each now models exactly what the report asks
+and exits 2 on anything else. The endpoints come from `STUB_URLS`, which `run.sh` builds from the
+same ports it writes into `.env`, so the stub's idea of the bridge and the report's cannot drift
+apart. `nvidia-smi` still exits 1 for “no card” and now refuses arguments, but it is worth being
+plain about it: the report treats *any* failure there as no GPU, so that guard is diagnostic and
+not verdict-changing — it cannot fail the suite, and does not pretend to.
+
+What makes the rest verdict-changing is sabotage: the appliance asking for something the stub
+does not model.
+
+```
+acceptance asks :8787/healthzz          → suite exit 1: FAIL bridge is not answering on :8787/healthz
+acceptance asks systemctl kira.servce   → suite exit 1: FAIL kira.service is not enabled
+acceptance asks `bootc show`            → suite exit 1: FAIL bootc status did not report an image
+acceptance asks `mountpoint -q /media`  → suite exit 1: … does not mention: is a mount point
+```
+
+That last one needed an addition to the suite: the all-good acceptance scenario asserted only
+“0 failed”, and a refused mountpoint check turns into a SKIP, not a failure. It now also asserts
+the positive lines — `is a mount point`, `kira.service is enabled`, `systemd reached running` —
+which is how the guard became visible. It immediately earned that: the first version of the
+`mountpoint` stub counted `-q` as the path (`1 -q` where two arguments arrive) and rejected the
+call it was supposed to allow.
+
 Still not covered, and not hidden: no engine, so nothing here proves `docker image inspect`
 returns real labels or that `compose up` recreates anything; the GPU, `--ask` and bootc-rollback
 branches are skipped by the stubs; and `envsubst` is not the real one. Those are the on-box

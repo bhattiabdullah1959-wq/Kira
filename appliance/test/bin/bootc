@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# One deployed image, so the acceptance report's bootc check has something to
-# confirm. The digest is deliberately the same for image and booted deployment.
-if [ "${1:-}" = status ]; then
-  if [ "${2:-}" = --json ]; then
-    printf '{"imageDigest":"test","deployedImageDigest":"test"}\n'
-  else
-    echo "  image: localhost/kira-appliance:latest"
-  fi
-fi
+# Answers the two `bootc status` forms the acceptance report uses and exits 2 on
+# anything else. The report reads an image reference out of the text form and
+# counts deployments in the JSON one; a stub that printed something for any
+# argument would let a wrong invocation look like a healthy deployment.
+set -u
+unknown() { printf 'stub bootc: not implemented: %s\n' "$*" >&2; exit 2; }
+
+case "$*" in
+  "status")        echo "  image: localhost/kira-appliance:latest" ;;
+  "status --json") printf '{"status":{"booted":{"image":{"imageDigest":"test"}}}}\n' ;;
+  *)               unknown "$*" ;;
+esac
+exit 0

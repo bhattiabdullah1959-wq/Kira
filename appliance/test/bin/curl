@@ -1,6 +1,40 @@
 #!/usr/bin/env bash
-# Every endpoint the acceptance report asks about answers 200. What is under test
-# is the release verdicts, not the services; the real checks are the on-box
-# checklist in PROGRESS.md.
-printf 200
+# Answers only the endpoints appliance/test/run.sh declares in $STUB_URLS, with
+# only the flags the acceptance report passes. Anything else exits 2.
+#
+# A curl that returns 200 to any URL would make every wrong URL pass: a report
+# pointed at the wrong port, a health path with a typo, a Home Assistant URL for a
+# machine that is not there. That is the whole failure this report exists to
+# notice, so the stub refuses instead of answering.
+set -u
+unknown() { printf 'stub curl: not implemented: %s\n' "$*" >&2; exit 2; }
+allowed=${STUB_URLS:?STUB_URLS must list the endpoints this stub answers}
+
+url=
+write_out=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o|--output)     shift 2 ;;
+    -w|--write-out)  write_out="${2:-}"; shift 2 ;;
+    --max-time)      shift 2 ;;
+    --connect-timeout) shift 2 ;;
+    -H|--header)     shift 2 ;;
+    -d|--data)       shift 2 ;;
+    -f|--fail|-s|--silent|-S|--show-error|-fsS) shift ;;
+    -*)              unknown "flag $1" ;;
+    *)               url="$1"; shift ;;
+  esac
+done
+
+[ -n "$url" ] || unknown "no URL given"
+case " $allowed " in
+  *" $url "*) ;;
+  *) unknown "URL $url" ;;
+esac
+
+case "$write_out" in
+  "")             : ;;   # status-only call: success is the answer
+  *http_code*)    printf 200 ;;
+  *)              unknown "write-out '$write_out'" ;;
+esac
 exit 0
