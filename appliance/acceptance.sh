@@ -225,3 +225,4 @@ fi
 printf '  RESULT: pass\n'
 printf '\nNext, by hand (not scripted here):\n'
 printf '  bootc upgrade && systemctl reboot   then re-run this script, then: bootc rollback\n'
+printf '  kira update                         after an upgrade: rebuild bridge + panel from the new release\n'

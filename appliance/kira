@@ -5,9 +5,19 @@
 #                  Runs on every boot: the first boot creates, later boots
 #                  refresh what is derived from /etc/kira/.env. Idempotent.
 #   kira models    pull the brain and vision models, create the 64k brain
+#   kira update    rebuild the images built from source (bridge, kira-core) and
+#                  restart the stack — how a new release's Dockerfile and apt
+#                  pins reach the running containers
 #
 # models is a separate, resumable step on purpose: boot must not wait on 10 GB
 # of downloads.
+#
+# update is deliberately *not* part of kira.service. Building the bridge fetches
+# 205 apt packages from a snapshot and the Python wheels, so a build at boot
+# would need the network, would cost minutes for a change that happens once a
+# month, and — because compose abandons the whole start when a build fails —
+# would leave the house with no assistant at all. The unit starts the images that
+# already exist; this command replaces them on purpose, when someone asks.
 set -Eeuo pipefail
 
 KIRA=/usr/share/kira
@@ -176,8 +186,39 @@ models() {
   log "verify with: docker exec kira-ollama ollama ps   (CONTEXT must read 65536)"
 }
 
+# Image IDs of the stack's containers, before and after a rebuild. `compose build`
+# moves them only when a build context or its Dockerfile changed, so equal IDs are
+# the honest answer "nothing to rebuild" rather than a failure to notice.
+built_ids() {
+  docker compose -f "$COMPOSE_FILE" images -q 2>/dev/null | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ *$//' || true
+}
+
+update() {
+  [ -s "$CONF/.env" ] || die "$CONF/.env is missing; run: kira prepare"
+  command -v docker >/dev/null 2>&1 || die "docker is not installed"
+  local compose=(docker compose -f "$COMPOSE_FILE") before after
+
+  before="$(built_ids)"
+  log "rebuilding bridge and kira-core from the sources in this release"
+  "${compose[@]}" build || die "build failed — the running containers were left untouched"
+  after="$(built_ids)"
+
+  if [ -z "$before" ]; then
+    log "built ${after:-the images}; no containers were running yet"
+  elif [ "$before" = "$after" ]; then
+    log "image IDs unchanged: the sources match what is already built"
+  else
+    log "images rebuilt: ${before} -> ${after}"
+  fi
+
+  "${compose[@]}" up -d --remove-orphans || die "compose up failed"
+  log "stack restarted from the rebuilt images"
+  log "pinned third-party images were not touched; 'docker compose pull' moves those"
+}
+
 case "${1:-}" in
   prepare) prepare ;;
   models)  models ;;
-  *) die "usage: kira {prepare|models}" ;;
+  update)  update ;;
+  *) die "usage: kira {prepare|models|update}" ;;
 esac

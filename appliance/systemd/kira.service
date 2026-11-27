@@ -11,6 +11,13 @@ RequiresMountsFor=/srv/media
 Type=oneshot
 RemainAfterExit=yes
 # First start pulls ~8 GB of images, so the start timeout is generous.
+#
+# No --build here on purpose: this unit starts the images the last `kira update`
+# built. Building at boot would need the network (205 apt packages from a Debian
+# snapshot plus the Python wheels), would cost minutes on every reboot, and
+# compose abandons the whole start when a build fails — so a network hiccup would
+# leave the house with no assistant instead of the previous, working bridge.
+# After `bootc upgrade`, run `kira update` to replace those images.
 ExecStart=/usr/bin/docker compose -f /usr/share/kira/compose/ai-box/docker-compose.yml up -d --remove-orphans
 ExecStop=/usr/bin/docker compose -f /usr/share/kira/compose/ai-box/docker-compose.yml down
 TimeoutStartSec=3600
