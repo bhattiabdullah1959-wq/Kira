@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# `kira prepare` renders its templates with envsubst, which comes from gettext and
+# is installed in the appliance image — but not on every machine that runs the
+# test suite. This is a stand-in for those machines: it substitutes $VAR and
+# ${VAR} from the environment, which is the only form the templates use.
+#
+# It is not a claim about prepare's rendering: what it renders is checked by the
+# acceptance report on a real box, not here. Here it only has to produce the files
+# the release checks run after.
+awk '{
+  line = $0; out = ""
+  while (match(line, /\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/)) {
+    token = substr(line, RSTART, RLENGTH)
+    gsub(/[${}]/, "", token)
+    out = out substr(line, 1, RSTART - 1) ENVIRON[token]
+    line = substr(line, RSTART + RLENGTH)
+  }
+  print out line
+}'

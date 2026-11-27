@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# A healthy box: the system is up, kira.service is enabled and active, the
+# one-shot model unit has run, nothing failed. Enough for the acceptance report
+# to reach the release checks, which are what the stub suite is about.
+case "${1:-} ${2:-}" in
+  "is-system-running ")      echo running ;;
+  "is-enabled kira.service") echo enabled ;;
+  "is-enabled kira-models.service") echo disabled; exit 1 ;;
+  "is-active kira.service")  echo active ;;
+  "--failed ")               exit 0 ;;
+esac
+exit 0

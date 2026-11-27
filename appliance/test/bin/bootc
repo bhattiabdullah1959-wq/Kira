@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# One deployed image, so the acceptance report's bootc check has something to
+# confirm. The digest is deliberately the same for image and booted deployment.
+if [ "${1:-}" = status ]; then
+  if [ "${2:-}" = --json ]; then
+    printf '{"imageDigest":"test","deployedImageDigest":"test"}\n'
+  else
+    echo "  image: localhost/kira-appliance:latest"
+  fi
+fi

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# A release engine that builds nothing and runs nothing: every answer comes from
+# a file under $DOCKER_STUB_DIR. appliance/test/run.sh sets up the state, so a
+# scenario is a few lines of `image`, `label`, `container`.
+#
+#   img.<tag>          the image ID behind a tag; absent means "no such image"
+#   label.<tag>        the kira.sources label; absent means the inspect prints
+#                      docker's "<no value>"
+#   ctr.<name>         the image ID a container runs; absent means "no container"
+#   state.<name>       its .State.Status; absent means "running"
+#   build-fail         make `compose build` exit 1
+#   badlabel           make a successful build write a stamp that does not match
+#   absent-<service>   with kira's service names, cause `compose up` to leave
+#                      that container missing
+#   norecreate-<service>
+#                      leave that container running the image it already ran
+#
+# Written on purpose so that "the build produced a new image" and "the container
+# was recreated" are separate facts: the first version of these tests seeded the
+# container with the new image, which made the recreate and leave-in-place cases
+# indistinguishable and let two scenarios pass for the wrong reason.
+set -u
+d="${DOCKER_STUB_DIR:?DOCKER_STUB_DIR must point at the stub state directory}"
+id() { printf 'sha256:%s\n' "$(printf "$1%.0s" {1..64})"; }
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  image)   # image inspect -f FORMAT TAG
+    fmt="${3:-}"; tag="${!#}"
+    case "$fmt" in
+      *Labels*)
+        [ -f "$d/label.$tag" ] && { cat "$d/label.$tag"; exit 0; }
+        echo "<no value>"; exit 0 ;;
+      *)
+        [ -f "$d/img.$tag" ] && { cat "$d/img.$tag"; exit 0; }
+        exit 1 ;;
+    esac ;;
+  inspect) # inspect -f FORMAT NAME
+    fmt="${2:-}"; name="${3:-}"
+    case "$fmt" in
+      *State.Status*)
+        [ -f "$d/ctr.$name" ] || exit 1
+        [ -f "$d/state.$name" ] && cat "$d/state.$name" || echo running ;;
+      *)
+        [ -f "$d/ctr.$name" ] && cat "$d/ctr.$name" || exit 1 ;;
+    esac ;;
+  compose)
+    while [ $# -gt 0 ]; do case "$1" in -f) shift 2 ;; *) break ;; esac; done
+    sub="${1:-}"
+    case "$sub" in
+      images) exit 0 ;;
+      build)
+        [ -f "$d/build-fail" ] && exit 1
+        id b > "$d/img.kira-ai-bridge"
+        id c > "$d/img.kira-ai-kira-core"
+        if [ -f "$d/badlabel" ]; then
+          printf 'deadbeef\n' > "$d/label.kira-ai-bridge"
+          printf 'deadbeef\n' > "$d/label.kira-ai-kira-core"
+        else
+          printf '%s\n' "$KIRA_BRIDGE_SOURCES" > "$d/label.kira-ai-bridge"
+          printf '%s\n' "$KIRA_PANEL_SOURCES"  > "$d/label.kira-ai-kira-core"
+        fi
+        exit 0 ;;
+      up)
+        [ -f "$d/absent-bridge" ] || [ -f "$d/norecreate-bridge" ] \
+          || cp "$d/img.kira-ai-bridge" "$d/ctr.kira-bridge"
+        [ -f "$d/absent-panel" ] || [ -f "$d/norecreate-panel" ] \
+          || cp "$d/img.kira-ai-kira-core" "$d/ctr.kira-core"
+        # the two services the appliance runs from pinned images, untouched here
+        id 9 > "$d/ctr.kira-ollama"; id 9 > "$d/ctr.kira-hermes"
+        exit 0 ;;
+    esac ;;
+esac
+exit 0

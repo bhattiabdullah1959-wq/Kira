@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# The media disk is attached. The suite does not model a missing disk.
+exit 0

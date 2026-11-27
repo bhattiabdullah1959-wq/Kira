@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# No GPU: the acceptance report skips the GPU check instead of failing, which is
+# the branch this machine can prove. A GPU present is not modelled.
+exit 1

@@ -6,7 +6,9 @@
 #   make image      build the container image into rootful podman storage
 #   make qcow2      convert it into output/qcow2/disk.qcow2
 #   make run        boot that disk in QEMU (serial console, throwaway overlay)
-#   make check      validate the helper, the units and the TOML — no build
+#   make check      validate the helper, the units, the TOML and the release
+#                  verdicts — no build (test/run.sh against a stub engine)
+#   make test       just the stub-engine scenarios
 #   make clean      remove output/
 #
 # Needs: podman, sudo, make, and about 15 GB of free disk. qemu-system-x86_64
@@ -29,7 +31,7 @@ OVMF           ?= /usr/share/OVMF/OVMF_CODE.fd
 # `make check STRICT=1` treats a missing tool as a failure instead of a skip.
 STRICT         ?= 0
 
-.PHONY: image qcow2 run check clean
+.PHONY: image qcow2 run check test clean
 
 image:
 	$(PODMAN) build \
@@ -189,6 +191,8 @@ check:
 			|| { echo "  NOT SOURCED: appliance/$$s does not source /usr/local/lib/kira/checks.sh" >&2; fail=1; }; \
 	done; \
 	echo "  ok: kira and kira-acceptance share one release check"; \
+	echo "== the three commands agree, against a stub engine"; \
+	bash "$(CURDIR)/test/run.sh" || fail=1; \
 	echo "== every KIRA unit name mentioned in the repo must exist"; \
 	for name in $$(grep -rhoE 'kira(-[a-z]+)*\.service' --exclude-dir=node_modules \
 			--exclude-dir=.git --exclude-dir=output "$(ROOT)" | sort -u); do \
@@ -200,6 +204,12 @@ check:
 	done; \
 	if [ "$$fail" -eq 0 ]; then echo "check: ok"; else echo "check: FAILED" >&2; fi; \
 	exit $$fail
+
+# The verdict scenarios for `kira verify`, `kira-acceptance` and `kira update`.
+# No engine, no root, no build: test/bin/docker answers from files. This is also
+# the last thing `make check` runs.
+test:
+	@bash $(CURDIR)/test/run.sh
 
 clean:
 	rm -rf $(OUTPUT)

@@ -1,0 +1,275 @@
+#!/usr/bin/env bash
+# appliance/test/run.sh — do `kira verify`, `kira-acceptance` and `kira update`
+# agree about what a box is running?
+#
+# All three ask appliance/checks.sh the same questions, and the whole point of
+# that file is that no two of them can answer differently. That is exactly the
+# kind of agreement that rots silently: a caller drifts, its copy of the
+# comparison keeps working, and the two commands only disagree on a box nobody is
+# looking at. So the questions are asked here against a stub engine, for every
+# state a box can be in, and each command's verdict is asserted.
+#
+#   ./run.sh        run everything, one line per scenario
+#   make check      runs this too
+#
+# Nothing here needs an engine, root, or a build: appliance/test/bin/docker
+# answers from files. Nothing is written outside a temporary directory.
+#
+# The scenarios deliberately separate "the build produced a new image" from "the
+# container was recreated". An earlier hand-run suite seeded the container with
+# the new image, which made those two indistinguishable — the "compose left it in
+# place" case then passed by accident, and with it a rule that had never held.
+
+set -uo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+work=$(mktemp -d "${TMPDIR:-/tmp}/kira-check.XXXXXX")
+# KIRA_TEST_KEEP=1 leaves the prepared state and the rewritten scripts behind, for
+# when a scenario disagrees and the output alone is not enough.
+if [ -n "${KIRA_TEST_KEEP:-}" ]; then
+  echo "run.sh: keeping $work" >&2
+else
+  trap 'rm -rf "$work"' EXIT
+fi
+
+stub=$work/stub
+export DOCKER_STUB_DIR=$stub
+export PATH="$here/bin:$PATH"
+
+k=$work/bin/kira
+a=$work/bin/kira-acceptance
+mkdir -p "$work/bin" "$work/state" "$work/conf" "$work/srv/media" \
+         "$work/share/kira/compose/ai-box" "$work/share/kira/defaults"
+
+# The same layout the Containerfile installs into /usr/share/kira, because the
+# scripts read the compose file and the config templates from there.
+cp "$repo/compose/ai-box/docker-compose.yml" "$work/share/kira/compose/ai-box/"
+cp -R "$repo/config/." "$work/share/kira/defaults/"
+cp "$repo/.env.example" "$work/share/kira/defaults/.env.example"
+cp -R "$repo/bridge"    "$work/share/kira/bridge"
+cp -R "$repo/kira-core" "$work/share/kira/kira-core"
+
+# Test values only: no secret from any real deployment appears in this repo.
+cat > "$work/conf/.env" <<EOF
+KIRA_TOKEN=test-token
+KIRA_HERMES_KEY=test-key
+SEARXNG_SECRET=test-secret
+PUID=$(id -u)
+PGID=$(id -g)
+KIRA_MEDIA_ROOT=$work/srv/media
+BRIDGE_PORT=8787
+DASHBOARD_PORT=8088
+HA_HOST=127.0.0.1
+HASS_TOKEN=test-token
+EOF
+chmod 600 "$work/conf/.env"
+
+# The scripts hardcode /usr/share/kira and friends; redirect the copies, and
+# refuse to run if the redirect stops matching, because a silently unrewritten
+# copy would test the host instead of the tree.
+rewrite() { # rewrite SCRIPT DEST
+  sed -e "s#^\. /usr/local/lib/kira/env.sh#. $repo/appliance/env.sh#" \
+      -e "s#^\. /usr/local/lib/kira/checks.sh#. $repo/appliance/checks.sh#" \
+      -e "s#/usr/share/kira#$work/share/kira#g" \
+      -e "s#/var/lib/kira#$work/state#g" \
+      -e "s#/etc/kira#$work/conf#g" \
+      "$repo/appliance/$1" > "$2" || return 1
+  chmod +x "$2"
+}
+rewrite kira "$k" && rewrite acceptance.sh "$a" || { echo "run.sh: could not prepare the scripts" >&2; exit 2; }
+for p in "$k" "$a"; do
+  grep -qF ". $repo/appliance/checks.sh" "$p" \
+    || { echo "run.sh: $p does not source checks.sh after rewriting" >&2; exit 2; }
+  grep -qF "$work/share/kira" "$p" \
+    || { echo "run.sh: $p still points at /usr/share/kira" >&2; exit 2; }
+done
+
+# The acceptance report checks what preparation produces — rendered hermes config,
+# seeded frigate config, the four media directories. Doing it for real is both
+# less code than faking it and keeps `kira prepare` inside the suite.
+"$k" prepare >"$work/prepare.log" 2>&1 || {
+  echo "run.sh: kira prepare failed:" >&2
+  sed 's/^/    /' "$work/prepare.log" >&2
+  exit 2
+}
+
+hex() { printf "$1%.0s" {1..64}; }
+IMG_B="sha256:$(hex 1)"
+IMG_P="sha256:$(hex 2)"
+IMG_X="sha256:$(hex 9)"   # the two services that run pinned images, never rebuilt
+OLD="sha256:$(hex a)"
+BR="$(sh "$work/share/kira/bridge/stamp.sh")"
+PA="$(sh "$work/share/kira/kira-core/stamp.sh")"
+[ -n "$BR" ] && [ -n "$PA" ] || { echo "run.sh: the source trees did not hash" >&2; exit 2; }
+
+# --- engine state ----------------------------------------------------------
+stub_reset()  { rm -rf "$stub"; mkdir -p "$stub"; }
+image()       { printf '%s\n' "$2" > "$stub/img.$1"; }
+label()       { printf '%s\n' "$2" > "$stub/label.$1"; }
+container()   { printf '%s\n' "$2" > "$stub/ctr.$1"; }
+status()      { printf '%s\n' "$2" > "$stub/state.$1"; }
+flag()        { : > "$stub/$1"; }
+healthy() {
+  image kira-ai-bridge "$IMG_B";    label kira-ai-bridge "$BR";    container kira-bridge "$IMG_B"
+  image kira-ai-kira-core "$IMG_P"; label kira-ai-kira-core "$PA"; container kira-core "$IMG_P"
+  # ollama and hermes run pinned images that kira update never touches; the
+  # acceptance report expects all four containers to exist.
+  container kira-ollama "$IMG_X";   container kira-hermes "$IMG_X"
+}
+
+# --- assertions ------------------------------------------------------------
+fails=0
+scenarios=0
+name=
+out=
+rc=0
+bad() {
+  printf '  FAIL  %s: %s\n' "$name" "$*" >&2
+  fails=$((fails + 1))
+  [ -n "${KIRA_TEST_VERBOSE:-}" ] && dump
+  return 0
+}
+run_cmd() {
+  scenarios=$((scenarios + 1))
+  out=$("$@" 2>&1); rc=$?
+  # Every report truncates image IDs on purpose: 8 characters for a hash, 12 for
+  # an ID. A full one appearing means a caller stopped using release_short.
+  printf '%s\n' "$out" | grep -qE '\b[0-9a-f]{64}\b' \
+    && bad "printed a full 64-character image ID"
+  return 0
+}
+want_rc()  { [ "$rc" = "$1" ] || bad "exit $rc, wanted $1"; }
+want()     { case "$out" in *"$1"*) ;; *) bad "output does not mention: $1" ;; esac; }
+want_not() { case "$out" in *"$1"*) bad "output should not mention: $1" ;; esac; }
+want_n()   { # want_n WHAT PATTERN COUNT
+  local n; n=$(printf '%s\n' "$out" | grep -cE "$2")
+  [ "$n" = "$3" ] || bad "$1: $n, wanted $3"; }
+dump()     { printf '%s\n' "$out" | sed 's/^/        /'; }
+
+# ==========================================================================
+# kira verify — one PASS/FAIL line per fact, exit 1 if anything is off
+# ==========================================================================
+
+name="verify: everything matches"; stub_reset; healthy
+run_cmd "$k" verify
+want_rc 0; want_n "PASS lines" '^PASS' 6; want_n "FAIL lines" '^FAIL' 0
+want "all checks passed"
+
+name="verify: bridge image carries no stamp"; stub_reset; healthy; label kira-ai-bridge none
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 5; want_n "FAIL lines" '^FAIL' 1
+want "carries no kira.sources label"
+
+name="verify: bridge image predates the release"; stub_reset; healthy; label kira-ai-bridge deadbeef
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 5; want_n "FAIL lines" '^FAIL' 1
+want "is stamped deadbeef…"; want "but this release hashes to"
+
+name="verify: container runs the previous image"; stub_reset; healthy; container kira-bridge "$OLD"
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 5; want_n "FAIL lines" '^FAIL' 1
+want "runs aaaaaaaaaaaa…"; want "but kira-ai-bridge is"
+
+name="verify: container is gone"; stub_reset; healthy; rm -f "$stub/ctr.kira-bridge"
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 4; want_n "FAIL lines" '^FAIL' 2
+want "does not exist — the stack is not running"; want "state is 'unknown'"
+
+name="verify: container exists but stopped"; stub_reset; healthy; status kira-bridge exited
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 5; want_n "FAIL lines" '^FAIL' 1
+want "state is 'exited', not running"
+
+name="verify: image was never built"; stub_reset; healthy; rm -f "$stub/img.kira-ai-bridge"
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 3; want_n "FAIL lines" '^FAIL' 1
+# The absent image is one finding with the right cause, not a missing label.
+want "is not a known image"; want_not "did not apply build.labels"
+
+# ==========================================================================
+# kira-acceptance — the same verdicts, softened to warnings, never a failure
+# ==========================================================================
+
+name="acceptance: everything matches"; stub_reset; healthy
+run_cmd "$a"
+want_rc 0; want "RESULT: pass"; want "0 failed"; want "0 warned"
+want "image was built from the sources this release ships"
+want "runs the image its tag points at"
+
+name="acceptance: bridge image carries no stamp"; stub_reset; healthy; label kira-ai-bridge none
+run_cmd "$a"
+want_rc 0; want "RESULT: pass"; want "0 failed"; want "1 warned"
+want "carries no source stamp"; want "run: kira update"
+
+name="acceptance: panel image predates the release"; stub_reset; healthy; label kira-ai-kira-core deadbeef
+run_cmd "$a"
+want_rc 0; want "RESULT: pass"; want "0 failed"; want "1 warned"
+want "predates the shipped sources"; want "run: kira update"
+
+name="acceptance: panel container runs the previous image"; stub_reset; healthy; container kira-core "$OLD"
+run_cmd "$a"
+want_rc 0; want "RESULT: pass"; want "0 failed"; want "1 warned"
+want "while kira-ai-kira-core is"; want "run: kira update"
+
+name="acceptance: panel container is gone"; stub_reset; healthy; rm -f "$stub/ctr.kira-core"
+run_cmd "$a"
+want_rc 0; want "RESULT: pass"; want "0 failed"; want "0 warned"
+want "does not exist, so its image cannot be compared"
+
+name="acceptance: panel image was never built"; stub_reset; healthy; rm -f "$stub/img.kira-ai-kira-core"
+run_cmd "$a"
+want_rc 0; want "RESULT: pass"; want "0 failed"; want "0 warned"
+want "does not exist, so nothing can be compared"
+
+# ==========================================================================
+# kira update — same facts, but a miss stops before the stack is touched
+# ==========================================================================
+
+name="update: rebuild replaces both containers"; stub_reset
+run_cmd "$k" update
+want_rc 0; want "image stamped"; want "read back from"; want "runs the image just built"
+want "stack restarted from the rebuilt images"
+
+name="update: build fails, containers untouched"; stub_reset; flag build-fail
+run_cmd "$k" update
+want_rc 1; want "build failed — the running containers were left untouched"
+
+name="update: compose leaves the old container in place"; stub_reset; container kira-bridge "$OLD"; flag norecreate-bridge
+run_cmd "$k" update
+want_rc 1; want "runs aaaaaaaaaaaa…"; want "not the image this release built"
+want "--force-recreate bridge"
+
+name="update: no container after a successful compose up"; stub_reset; flag absent-panel
+run_cmd "$k" update
+want_rc 1; want "does not exist (or could not be inspected) after compose up returned 0"
+
+name="update: the build lost the stamp"; stub_reset; flag badlabel
+run_cmd "$k" update
+want_rc 1; want "is stamped 'deadbeef'"; want "where this release's sources hash to"
+want_not "stack restarted"
+
+name="update: container has the new image but is not up"; stub_reset; status kira-bridge exited
+run_cmd "$k" update
+want_rc 0; want "has the image just built but its state is 'exited'"
+
+# ==========================================================================
+# The agreement itself: two defects, one engine state, three commands
+# ==========================================================================
+
+name="agreement: verify and acceptance find the same two defects"
+stub_reset; healthy; label kira-ai-bridge deadbeef; container kira-core "$OLD"
+run_cmd "$k" verify
+want_rc 1; want_n "verify FAIL lines" '^FAIL' 2
+want "is stamped deadbeef…"; want "but kira-ai-kira-core is"
+run_cmd "$a"
+want_rc 0; want_n "acceptance FAIL lines" '^FAIL' 0; want "2 warned"
+want "predates the shipped sources"; want "while kira-ai-kira-core is"
+
+# ==========================================================================
+if [ "$fails" -eq 0 ]; then
+  printf 'test: ok — %s runs against the stub engine, no verdict disagreed\n' "$scenarios"
+  exit 0
+fi
+printf 'test: FAILED — %s wrong verdict(s) across %s stub runs\n' "$fails" "$scenarios" >&2
+exit 1
