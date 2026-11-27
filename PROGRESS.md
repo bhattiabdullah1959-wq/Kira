@@ -22,9 +22,9 @@ else is listed under "Not verified" and never described as working.
 | Voice stack | Whisper (STT), Piper (TTS), openWakeWord, routed through the bridge | compose file; not run against hardware |
 | Brain | Ollama + Hermes with 64k context, `config/ollama/Modelfile` | model create path in installer/`kira models`; not run |
 | Brain config | `install-ai-box.sh` renders `config/hermes/config.yaml` on every run through `scripts/render-hermes-config.sh`, so an edited `OLLAMA_BASE_URL`/`HA_HOST` is not left stale | stage-4 run (two installer runs per tree), below |
-| Home Assistant | bridge conversation/service calls, announcements, camera→satellite alert map | bridge suite: 89 passed (earlier stage) |
+| Home Assistant | bridge conversation/service calls, announcements, camera→satellite alert map | bridge suite: 89 passed, re-run fresh 2026-11-27 (stage 8) |
 | HA staging | `install-ha-box.sh` writes `secrets.yaml` from `KIRA_TOKEN`, skips it (removing any stale copy) when that token is empty, and writes the token verbatim whatever it contains | stage-2 run (4 cases) and stage-3 escaping run, below |
-| Panel | `kira-core` status/chat UI | `npm run build` passes; not run against a live bridge |
+| Panel | `kira-core` status/chat UI | `npm run build` passes, re-run fresh 2026-11-27 (stage 8); not run against a live bridge |
 | Gaming mode | pause the brain, free the GPU, move the brain to another host | script logic exercised with stubs |
 | `.env` parsing | one parser per tree, never sourced: `scripts/env.sh` (repo) and `appliance/env.sh` (image, at `/usr/local/lib/kira/env.sh`) | `make -C appliance check` green; consumers run against a `.env` with quoted values |
 | Version pins | every container on an exact release tag, plus a kernel-exact akmods tag and a digest tag for BIB | 14 manifest lookups, all HTTP 200; a bogus tag returns 404, so the check discriminates |
@@ -159,6 +159,48 @@ quay.io/centos-bootc/bootc-image-builder:sha256-a829b782…7319e642    HTTP 200
 negative control: fedora/fedora-bootc:44-does-not-exist              HTTP 404
 ```
 
+Stage-8 evidence (fresh run in this dev container, 2026-11-27. Both trees started with no
+dependencies installed, so this is install-then-run: nothing stubbed, no test filtered):
+
+```
+$ python3 -m venv /tmp/kira-stage8-venv
+$ /tmp/kira-stage8-venv/bin/pip install -r bridge/requirements-dev.txt
+exit 0
+
+$ cd bridge && python -m pytest -q
+........................................................................ [ 80%]
+.................                                                        [100%]
+89 passed, 1 warning in 3.29s                                    exit 0
+
+$ cd kira-core && npm ci                 # against the committed 78 505-byte lockfile
+exit 0
+
+$ npm run build                          # tsc --noEmit && vite build
+vite v6.4.6 building for production...
+✓ 26 modules transformed.
+dist/index.html                   9.44 kB │ gzip:   2.26 kB
+dist/assets/index-D5dMxkQU.css   32.28 kB │ gzip:   6.88 kB
+dist/assets/index-D2Op_Bt-.js   531.71 kB │ gzip: 138.60 kB
+(!) Some chunks are larger than 500 kB after minification.
+✓ built in 1.38s                                                 exit 0
+```
+
+Resolved versions on this run:
+
+```
+fastapi 0.165.0   uvicorn 0.54.0   httpx 0.29.0   pydantic 2.14.4
+pytest 9.2.0      pytest-asyncio 1.5.0
+typescript 5.9.3  vite 6.4.6       three 0.170.0        (from package-lock.json)
+```
+
+The one pytest warning is pytest-asyncio's `asyncio_default_fixture_loop_scope` being unset
+(`bridge/pyproject.toml` sets only `testpaths`/`pythonpath`); Starlette also warns that its
+`TestClient` wants `httpx2`. Neither is a failure and neither was silenced. The Vite chunk
+warning is three.js in one bundle — the build still exits 0.
+
+`git status --short` after the build was empty: `dist/` and `node_modules/` are gitignored,
+so the build left no tracked change.
+
 ## Next (in order)
 
 1. **Build the image** on a machine with rootful podman and ~15 GB free (not this dev
@@ -183,6 +225,13 @@ negative control: fedora/fedora-bootc:44-does-not-exist              HTTP 404
 - The Jellyfin tag was verified on its Docker Hub mirror (`linuxserver/jellyfin`);
   `lscr.io` itself has no token endpoint reachable from this dev container, so the
   `lscr.io/...` form in `compose/ha-box` is not directly verified.
+- **Python dependency versions are ranges, not pins.** `bridge/requirements.txt` asks for
+  `fastapi>=0.115,<1.0` and friends, so a fresh venv resolves to whatever is current —
+  today fastapi 0.165.0, uvicorn 0.54.0, httpx 0.29.0, pytest 9.2.0. The 89 tests pass on
+  that snapshot, but an earlier report cannot be reproduced from the repo, which is a gap
+  against "pin versions of everything". The npm tree is the exception: `npm ci` honours
+  `package-lock.json` exactly. Closing this means a constraints file or hash pins, which is
+  its own stage, so it is recorded here rather than guessed at.
 - `docker compose config` has not been run (no Docker here). Both compose files were
   parsed as YAML instead, and their image lists printed.
 - Ollama models are pinned by tag only, not digest — see "Open questions".
