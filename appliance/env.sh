@@ -1,3 +1,9 @@
+# shellcheck shell=bash
+#
+# No shebang on purpose: this file is only ever sourced (by kira and
+# kira-acceptance), never executed, so the directive above rather than a #! line
+# tells the linter the dialect.
+#
 # One .env parser for the appliance scripts.
 #
 # Shipped at /usr/local/lib/kira/env.sh and sourced by /usr/local/bin/kira and
@@ -17,8 +23,14 @@ env_val() { # env_val KEY — reads $CONF/.env
   local v
   v="$(sed -n "s/^$1=//p" "$CONF/.env" 2>/dev/null | tail -n1)"
   case "$v" in
-    \"*\") v="${v#\"}"; v="${v%\"}" ;;
-    \'*\') v="${v#\'}"; v="${v%\'}" ;;
+    \"*\")
+      v="${v#\"}"
+      v="${v%\"}"
+      ;;
+    \'*\')
+      v="${v#\'}"
+      v="${v%\'}"
+      ;;
   esac
   printf '%s\n' "$v"
 }

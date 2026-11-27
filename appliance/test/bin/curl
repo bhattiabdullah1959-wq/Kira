@@ -7,22 +7,31 @@
 # machine that is not there. That is the whole failure this report exists to
 # notice, so the stub refuses instead of answering.
 set -u
-unknown() { printf 'stub curl: not implemented: %s\n' "$*" >&2; exit 2; }
+unknown() {
+  printf 'stub curl: not implemented: %s\n' "$*" >&2
+  exit 2
+}
 allowed=${STUB_URLS:?STUB_URLS must list the endpoints this stub answers}
 
 url=
 write_out=
 while [ $# -gt 0 ]; do
   case "$1" in
-    -o|--output)     shift 2 ;;
-    -w|--write-out)  write_out="${2:-}"; shift 2 ;;
-    --max-time)      shift 2 ;;
+    -o | --output) shift 2 ;;
+    -w | --write-out)
+      write_out="${2:-}"
+      shift 2
+      ;;
+    --max-time) shift 2 ;;
     --connect-timeout) shift 2 ;;
-    -H|--header)     shift 2 ;;
-    -d|--data)       shift 2 ;;
-    -f|--fail|-s|--silent|-S|--show-error|-fsS) shift ;;
-    -*)              unknown "flag $1" ;;
-    *)               url="$1"; shift ;;
+    -H | --header) shift 2 ;;
+    -d | --data) shift 2 ;;
+    -f | --fail | -s | --silent | -S | --show-error | -fsS) shift ;;
+    -*) unknown "flag $1" ;;
+    *)
+      url="$1"
+      shift
+      ;;
   esac
 done
 
@@ -46,8 +55,8 @@ if [ -n "${DOCKER_STUB_DIR:-}" ] && [ -f "$DOCKER_STUB_DIR/health-fail" ]; then
 fi
 
 case "$write_out" in
-  "")             : ;;   # status-only call: success is the answer
-  *http_code*)    printf 200 ;;
-  *)              unknown "write-out '$write_out'" ;;
+  "") : ;; # status-only call: success is the answer
+  *http_code*) printf 200 ;;
+  *) unknown "write-out '$write_out'" ;;
 esac
 exit 0

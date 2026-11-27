@@ -4,11 +4,14 @@
 # counts deployments in the JSON one; a stub that printed something for any
 # argument would let a wrong invocation look like a healthy deployment.
 set -u
-unknown() { printf 'stub bootc: not implemented: %s\n' "$*" >&2; exit 2; }
+unknown() {
+  printf 'stub bootc: not implemented: %s\n' "$*" >&2
+  exit 2
+}
 
 case "$*" in
-  "status")        echo "  image: localhost/kira-appliance:latest" ;;
+  "status") echo "  image: localhost/kira-appliance:latest" ;;
   "status --json") printf '{"status":{"booted":{"image":{"imageDigest":"test"}}}}\n' ;;
-  *)               unknown "$*" ;;
+  *) unknown "$*" ;;
 esac
 exit 0

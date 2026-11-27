@@ -33,17 +33,22 @@ COMPOSE_FILE="$KIRA/compose/ai-box/docker-compose.yml"
 STATE=/var/lib/kira
 CONF=/etc/kira
 
-log()  { printf 'kira: %s\n' "$*"; }
+log() { printf 'kira: %s\n' "$*"; }
 warn() { printf 'kira: %s\n' "$*" >&2; }
-die()  { printf 'kira: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'kira: %s\n' "$*" >&2
+  exit 1
+}
 
 # .env is read through the parser the image ships (appliance/env.sh, installed
 # at /usr/local/lib/kira/env.sh); see that file for why it is never sourced.
+# shellcheck source=env.sh
 . /usr/local/lib/kira/env.sh
 
 # "Is this box running this release" is defined once (appliance/checks.sh, shipped
 # at /usr/local/lib/kira/checks.sh) and shared with kira-acceptance, so the two
 # cannot answer differently about a box's stamp.
+# shellcheck source=checks.sh
 . /usr/local/lib/kira/checks.sh
 
 seed() { # seed DIR SOURCE — copy defaults once, never overwrite local edits
@@ -63,23 +68,26 @@ set_env() { # set_env KEY VALUE — replace or append, same shape as install-ai-
     $0 ~ "^"k"=" { print k"="v; done = 1; next }
     { print }
     END { if (!done) print k"="v }
-  ' "$CONF/.env" > "$tmp"
-  cat "$tmp" > "$CONF/.env"   # rewrite in place: compose and the symlinks point here
+  ' "$CONF/.env" >"$tmp"
+  cat "$tmp" >"$CONF/.env" # rewrite in place: compose and the symlinks point here
   rm -f "$tmp"
   chmod 0600 "$CONF/.env"
 }
 
 ensure_secret() { # ensure_secret KEY — generate once, never overwrite
-  [ -n "$(env_val "$1")" ] || { set_env "$1" "$(openssl rand -hex 24)"; log "generated $1"; }
+  [ -n "$(env_val "$1")" ] || {
+    set_env "$1" "$(openssl rand -hex 24)"
+    log "generated $1"
+  }
 }
 
 prepare() {
   install -d -m 0700 "$CONF" "$CONF/secrets" "$CONF/wakeword"
   install -d -m 0755 "$STATE"
 
-  seed "$STATE/hermes"          "$KIRA/defaults/hermes"
+  seed "$STATE/hermes" "$KIRA/defaults/hermes"
   seed "$STATE/hermes-research" "$KIRA/defaults/hermes-research"
-  seed "$STATE/frigate"         "$KIRA/defaults/frigate"
+  seed "$STATE/frigate" "$KIRA/defaults/frigate"
 
   if [ ! -s "$CONF/aliases.yaml" ]; then
     install -m 0644 "$KIRA/defaults/aliases.yaml" "$CONF/aliases.yaml"
@@ -98,10 +106,14 @@ prepare() {
   ensure_secret SEARXNG_SECRET
 
   local ha_host puid pgid media
-  ha_host="$(env_val HA_HOST)";        ha_host="${ha_host:-192.168.1.10}"
-  puid="$(env_val PUID)";              puid="${puid:-1000}"
-  pgid="$(env_val PGID)";              pgid="${pgid:-1000}"
-  media="$(env_val KIRA_MEDIA_ROOT)";  media="${media:-/srv/media}"
+  ha_host="$(env_val HA_HOST)"
+  ha_host="${ha_host:-192.168.1.10}"
+  puid="$(env_val PUID)"
+  puid="${puid:-1000}"
+  pgid="$(env_val PGID)"
+  pgid="${pgid:-1000}"
+  media="$(env_val KIRA_MEDIA_ROOT)"
+  media="${media:-/srv/media}"
 
   # Hermes reads the HA token from its own home directory, exactly like the
   # installer's config/hermes/.env. Written from the current .env every boot, so
@@ -116,7 +128,7 @@ prepare() {
     printf 'API_SERVER_MODEL_NAME=kira\n'
     printf 'HERMES_API_TIMEOUT=1800\n'
     printf 'HERMES_STREAM_READ_TIMEOUT=1800\n'
-  } > "$STATE/hermes/.env"
+  } >"$STATE/hermes/.env"
   chmod 0600 "$STATE/hermes/.env"
 
   # envsubst reads these from the environment, so only the four template values
@@ -125,26 +137,27 @@ prepare() {
   for profile in hermes hermes-research; do
     tmpl="$STATE/$profile/config.yaml.tmpl"
     [ -f "$tmpl" ] || continue
+    # shellcheck disable=SC2016 # envsubst wants the ${VAR} names, not their values
     OLLAMA_BASE_URL="$(env_val OLLAMA_BASE_URL)" \
     KIRA_BRAIN_MODEL="$(env_val KIRA_BRAIN_MODEL)" \
     KIRA_VISION_MODEL="$(env_val KIRA_VISION_MODEL)" \
     HA_HOST="$ha_host" \
       envsubst '${OLLAMA_BASE_URL} ${KIRA_BRAIN_MODEL} ${KIRA_VISION_MODEL} ${HA_HOST}' \
-      < "$tmpl" > "$STATE/$profile/config.yaml"
+      <"$tmpl" >"$STATE/$profile/config.yaml"
     chmod 0600 "$STATE/$profile/config.yaml"
   done
 
   # Compose mounts these read-write, and the containers run as PUID/PGID (1000
   # by default). Root-owned seeded files would lock Hermes out of its own home.
-  chown -R "$puid:$pgid" "$STATE/hermes" "$STATE/hermes-research" "$STATE/frigate" 2>/dev/null \
-    || warn "could not chown $STATE to $puid:$pgid"
+  chown -R "$puid:$pgid" "$STATE/hermes" "$STATE/hermes-research" "$STATE/frigate" 2>/dev/null ||
+    warn "could not chown $STATE to $puid:$pgid"
 
   # Without the label SELinux denies those writes. The media disk is the
   # operator's own mount and is left alone on purpose — see the manual steps in
   # docs/appliance-decision.md.
   if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
-    chcon -R -t container_file_t "$STATE" "$CONF" 2>/dev/null \
-      || warn "could not relabel $STATE and $CONF for SELinux"
+    chcon -R -t container_file_t "$STATE" "$CONF" 2>/dev/null ||
+      warn "could not relabel $STATE and $CONF for SELinux"
   fi
 
   # Media directories belong on the 4 TB disk. Creating them on the root
@@ -154,8 +167,8 @@ prepare() {
     install -d -m 0755 "$media"/frigate "$media"/music "$media"/drop "$media"/movies
     # Not recursive: recordings can be terabytes and already belong to whichever
     # container wrote them.
-    chown "$puid:$pgid" "$media"/frigate "$media"/music "$media"/drop "$media"/movies 2>/dev/null \
-      || warn "could not chown the directories under $media"
+    chown "$puid:$pgid" "$media"/frigate "$media"/music "$media"/drop "$media"/movies 2>/dev/null ||
+      warn "could not chown the directories under $media"
     log "$media ready: frigate, music, drop, movies"
   else
     warn "$media is not a mount point; kira.service will not start until it is"
@@ -177,8 +190,10 @@ models() {
   [ -s "$CONF/.env" ] || die "$CONF/.env is missing; run: kira prepare"
   local compose=(docker compose -f "$COMPOSE_FILE")
   local brain vision
-  brain="$(env_val KIRA_BRAIN_MODEL)";  brain="${brain:-hermes3:8b-64k}"
-  vision="$(env_val KIRA_VISION_MODEL)"; vision="${vision:-qwen2.5vl:7b}"
+  brain="$(env_val KIRA_BRAIN_MODEL)"
+  brain="${brain:-hermes3:8b-64k}"
+  vision="$(env_val KIRA_VISION_MODEL)"
+  vision="${vision:-qwen2.5vl:7b}"
 
   "${compose[@]}" up -d ollama
 
@@ -188,12 +203,12 @@ models() {
   "${compose[@]}" exec -T ollama ollama create "$brain" -f /kira/Modelfile
 
   log "pulling $vision"
-  "${compose[@]}" exec -T ollama ollama pull "$vision" \
-    || warn "vision model pull failed; camera descriptions stay unavailable"
+  "${compose[@]}" exec -T ollama ollama pull "$vision" ||
+    warn "vision model pull failed; camera descriptions stay unavailable"
 
   "${compose[@]}" exec -T ollama curl -fsS http://127.0.0.1:11434/api/generate \
-    -d "{\"model\":\"$brain\",\"keep_alive\":\"24h\"}" >/dev/null \
-    || warn "warm-up request failed; the first answer after boot will be slow"
+    -d "{\"model\":\"$brain\",\"keep_alive\":\"24h\"}" >/dev/null ||
+    warn "warm-up request failed; the first answer after boot will be slow"
 
   log "models ready: $brain, $vision"
   log "verify with: docker exec kira-ollama ollama ps   (CONTEXT must read 65536)"
@@ -226,9 +241,9 @@ verify_stamp() { # verify_stamp SERVICE IMAGE EXPECTED
   # against what compose was actually told to build.
   IFS=$'\t' read -r stamp label < <(release_stamp "$image" "$expected")
   case "$stamp" in
-    ok)       log "$service: image stamped ${expected:0:8}… (read back from $image)" ;;
+    ok) log "$service: image stamped ${expected:0:8}… (read back from $image)" ;;
     no-image) die "$service: $image is not a known image after the build, so there is nothing to compare the container with" ;;
-    *)        die "$service: $image is stamped '${label:-nothing}', where this release's sources hash to ${expected:0:8}… — the image does not match the tree that was built (inspect: docker image inspect $image); the running containers were not replaced, and the next start of the stack will use the image now tagged" ;;
+    *) die "$service: $image is stamped '${label:-nothing}', where this release's sources hash to ${expected:0:8}… — the image does not match the tree that was built (inspect: docker image inspect $image); the running containers were not replaced, and the next start of the stack will use the image now tagged" ;;
   esac
 }
 
@@ -242,10 +257,10 @@ verify_running() { # verify_running SERVICE CONTAINER IMAGE
   local container_s tag_id ctr_id state_s state
   IFS=$'\t' read -r container_s tag_id ctr_id < <(release_container "$image" "$container")
   case "$container_s" in
-    ok)           : ;;
-    no-image)     die "$service: $image is not a known image after the build, so there is nothing to compare the container with" ;;
+    ok) : ;;
+    no-image) die "$service: $image is not a known image after the build, so there is nothing to compare the container with" ;;
     no-container) die "$service: $container does not exist (or could not be inspected) after compose up returned 0; check: docker compose -f $COMPOSE_FILE logs $service" ;;
-    *)            die "$service: $container runs $(release_short "$ctr_id")… but the build produced $(release_short "$tag_id")… — not the image this release built; if compose left it in place, replace it: docker compose -f $COMPOSE_FILE up -d --force-recreate $service" ;;
+    *) die "$service: $container runs $(release_short "$ctr_id")… but the build produced $(release_short "$tag_id")… — not the image this release built; if compose left it in place, replace it: docker compose -f $COMPOSE_FILE up -d --force-recreate $service" ;;
   esac
   # The image is right, so this is no longer an image question: whether the process
   # stays up is kira-acceptance's job. Say it, do not fail on it.
@@ -268,7 +283,7 @@ update() {
   # build.labels. kira-acceptance compares that label with the shipped tree to
   # catch a box that was upgraded but never refreshed.
   KIRA_BRIDGE_SOURCES="$(sh "$KIRA/bridge/stamp.sh")" || die "could not hash the bridge sources"
-  KIRA_PANEL_SOURCES="$(sh "$KIRA/kira-core/stamp.sh")"  || die "could not hash the panel sources"
+  KIRA_PANEL_SOURCES="$(sh "$KIRA/kira-core/stamp.sh")" || die "could not hash the panel sources"
   export KIRA_BRIDGE_SOURCES KIRA_PANEL_SOURCES
 
   bridge_before="$(service_image_id kira-ai-bridge)"
@@ -291,14 +306,14 @@ update() {
 
   # Before anything switches over: the build.labels hand-off is the one link here
   # that cannot be checked from inside this repo, so check its result.
-  verify_stamp bridge    kira-ai-bridge     "$KIRA_BRIDGE_SOURCES"
-  verify_stamp kira-core kira-ai-kira-core  "$KIRA_PANEL_SOURCES"
+  verify_stamp bridge kira-ai-bridge "$KIRA_BRIDGE_SOURCES"
+  verify_stamp kira-core kira-ai-kira-core "$KIRA_PANEL_SOURCES"
 
   "${compose[@]}" up -d --remove-orphans || die "compose up failed"
 
   # compose up exiting 0 is not evidence that anything was replaced.
-  verify_running bridge    kira-bridge kira-ai-bridge
-  verify_running kira-core kira-core  kira-ai-kira-core
+  verify_running bridge kira-bridge kira-ai-bridge
+  verify_running kira-core kira-core kira-ai-kira-core
 
   log "stack restarted from the rebuilt images"
   log "pinned third-party images were not touched; 'docker compose pull' moves those"
@@ -317,8 +332,11 @@ results=()
 # document are the same list in the same order — a --json mode that re-ran the
 # checks could disagree with the human one, which is the whole defect this file
 # exists to avoid.
-ok()  { results+=("ok"$'\t'"$*"); }
-bad() { results+=("fail"$'\t'"$*"); fails=$((fails + 1)); }
+ok() { results+=("ok"$'\t'"$*"); }
+bad() {
+  results+=("fail"$'\t'"$*")
+  fails=$((fails + 1))
+}
 
 # Messages are ours except curl's, which can carry anything; a JSON document that
 # only parses on good days is not machine-readable.
@@ -333,7 +351,13 @@ report() {
   fi
   for item in "${results[@]+"${results[@]}"}"; do
     IFS=$'\t' read -r status message <<<"$item"
-    if [ "$status" = ok ]; then flag=true; word=PASS; else flag=false; word=FAIL; fi
+    if [ "$status" = ok ]; then
+      flag=true
+      word=PASS
+    else
+      flag=false
+      word=FAIL
+    fi
     if [ "$verify_json" = 0 ]; then
       printf '%s  %s\n' "$word" "$message"
       continue
@@ -367,16 +391,16 @@ verify_one() { # verify_one SERVICE IMAGE CONTAINER TREE
     return
   fi
   case "$stamp" in
-    ok)       ok "$service: $image carries this release's stamp (${shipped:0:8}…)" ;;
+    ok) ok "$service: $image carries this release's stamp (${shipped:0:8}…)" ;;
     no-label) bad "$service: $image carries no kira.sources label — compose did not apply build.labels" ;;
-    *)        bad "$service: $image is stamped ${label:0:8}… but this release hashes to ${shipped:0:8}…" ;;
+    *) bad "$service: $image is stamped ${label:0:8}… but this release hashes to ${shipped:0:8}…" ;;
   esac
 
   IFS=$'\t' read -r container_s tag_id ctr_id < <(release_container "$image" "$container")
   case "$container_s" in
-    ok)           ok "$service: $container runs the image its tag points at ($(release_short "$tag_id")…)" ;;
+    ok) ok "$service: $container runs the image its tag points at ($(release_short "$tag_id")…)" ;;
     no-container) bad "$service: $container does not exist — the stack is not running" ;;
-    *)            bad "$service: $container runs $(release_short "$ctr_id")… but $image is $(release_short "$tag_id")…" ;;
+    *) bad "$service: $container runs $(release_short "$ctr_id")… but $image is $(release_short "$tag_id")…" ;;
   esac
 
   IFS=$'\t' read -r state_s state < <(release_state "$container")
@@ -393,21 +417,25 @@ verify_one() { # verify_one SERVICE IMAGE CONTAINER TREE
 # run as, and the secrets that let it talk to anything are not empty.
 verify_endpoint() {
   local port url status why
-  port="$(env_val BRIDGE_PORT)"; port="${port:-8787}"
+  port="$(env_val BRIDGE_PORT)"
+  port="${port:-8787}"
   url="http://127.0.0.1:$port/healthz"
   IFS=$'\t' read -r status why < <(release_health "$url")
   case "$status" in
-    ok)      ok "bridge answers on :$port/healthz" ;;
+    ok) ok "bridge answers on :$port/healthz" ;;
     no-curl) bad "bridge health cannot be checked: curl is not installed" ;;
-    *)       bad "bridge is not answering on :$port/healthz (curl: ${why:-no error output})" ;;
+    *) bad "bridge is not answering on :$port/healthz (curl: ${why:-no error output})" ;;
   esac
 }
 
 verify_media() {
   local media puid pgid status detail dir wrong=""
-  media="$(env_val KIRA_MEDIA_ROOT)"; media="${media:-/srv/media}"
-  puid="$(env_val PUID)"; puid="${puid:-1000}"
-  pgid="$(env_val PGID)"; pgid="${pgid:-1000}"
+  media="$(env_val KIRA_MEDIA_ROOT)"
+  media="${media:-/srv/media}"
+  puid="$(env_val PUID)"
+  puid="${puid:-1000}"
+  pgid="$(env_val PGID)"
+  pgid="${pgid:-1000}"
 
   status="$(release_mount "$media")"
   if [ "$status" != ok ]; then
@@ -429,7 +457,7 @@ verify_media() {
 
   wrong=""
   for dir in frigate music drop movies; do
-    [ -d "$media/$dir" ] || continue    # already reported above, not a second time
+    [ -d "$media/$dir" ] || continue # already reported above, not a second time
     IFS=$'\t' read -r status detail < <(release_owner "$media/$dir" "$puid:$pgid")
     [ "$status" = ok ] || wrong="$wrong $dir=${detail}"
   done
@@ -448,7 +476,7 @@ verify_secrets() {
   IFS=$'\t' read -r status detail < <(release_perms "$CONF/.env" 600)
   case "$status" in
     ok) ok "secrets: $CONF/.env is mode 600" ;;
-    *)  bad "secrets: $CONF/.env mode is ${detail:-unknown}, expected 600" ;;
+    *) bad "secrets: $CONF/.env mode is ${detail:-unknown}, expected 600" ;;
   esac
   for key in KIRA_TOKEN KIRA_HERMES_KEY KIRA_RESEARCH_KEY SEARXNG_SECRET; do
     status="$(release_secret "$(env_val "$key")")"
@@ -465,8 +493,8 @@ verify() {
   [ -s "$CONF/.env" ] || die "$CONF/.env is missing; run: kira prepare"
   command -v docker >/dev/null 2>&1 || die "docker is not installed"
   say "checking this release against the running engine"
-  verify_one bridge    kira-ai-bridge    kira-bridge "$KIRA/bridge"
-  verify_one kira-core kira-ai-kira-core kira-core   "$KIRA/kira-core"
+  verify_one bridge kira-ai-bridge kira-bridge "$KIRA/bridge"
+  verify_one kira-core kira-ai-kira-core kira-core "$KIRA/kira-core"
   verify_endpoint
   verify_media
   verify_secrets
@@ -482,8 +510,8 @@ verify() {
 
 case "${1:-}" in
   prepare) prepare ;;
-  models)  models ;;
-  update)  update ;;
+  models) models ;;
+  update) update ;;
   verify)
     shift
     for arg in "$@"; do

@@ -19,13 +19,24 @@ set -uo pipefail
 
 CONF=/etc/kira
 STATE=/var/lib/kira
-COMPOSE=/usr/share/kira/compose/ai-box/docker-compose.yml
 
 pass=0 fail=0 skip=0 warned=0
-ok()      { printf '  PASS  %s\n' "$*"; pass=$((pass + 1)); }
-bad()     { printf '  FAIL  %s\n' "$*"; fail=$((fail + 1)); }
-todo()    { printf '  SKIP  %s\n' "$*"; skip=$((skip + 1)); }
-warn()    { printf '  WARN  %s\n' "$*"; warned=$((warned + 1)); }
+ok() {
+  printf '  PASS  %s\n' "$*"
+  pass=$((pass + 1))
+}
+bad() {
+  printf '  FAIL  %s\n' "$*"
+  fail=$((fail + 1))
+}
+todo() {
+  printf '  SKIP  %s\n' "$*"
+  skip=$((skip + 1))
+}
+warn() {
+  printf '  WARN  %s\n' "$*"
+  warned=$((warned + 1))
+}
 section() { printf '\n== %s\n' "$*"; }
 
 # Parse one value out of /etc/kira/.env. Deliberately not sourced: .env is a
@@ -33,11 +44,13 @@ section() { printf '\n== %s\n' "$*"; }
 # (KIRA_USER_AGENT contains a space and brackets).
 # Same parser as kira: the image ships one copy at /usr/local/lib/kira/env.sh,
 # and make check keeps either script from growing its own again.
+# shellcheck source=env.sh
 . /usr/local/lib/kira/env.sh
 
 # The stamp and container verdicts come from the same definition `kira verify`
 # uses (appliance/checks.sh, shipped at /usr/local/lib/kira/checks.sh). Only the
 # severity differs: a stale box is a FAIL there and a WARN here.
+# shellcheck source=checks.sh
 . /usr/local/lib/kira/checks.sh
 
 ask=0
@@ -46,8 +59,14 @@ for arg in "$@"; do
     --ask) ask=1 ;;
     # Print the header comment and nothing else: from line 2 to the first line of
     # code. A fixed line range here went stale the last time the header grew.
-    -h|--help) awk 'NR > 1 && /^set /{exit} NR > 1{print}' "$0"; exit 0 ;;
-    *) printf 'unknown option: %s\n' "$arg" >&2; exit 2 ;;
+    -h | --help)
+      awk 'NR > 1 && /^set /{exit} NR > 1{print}' "$0"
+      exit 0
+      ;;
+    *)
+      printf 'unknown option: %s\n' "$arg" >&2
+      exit 2
+      ;;
   esac
 done
 
@@ -85,32 +104,42 @@ if [ -s "$CONF/.env" ]; then
   IFS=$'\t' read -r mode_s mode < <(release_perms "$CONF/.env" 600)
   case "$mode_s" in
     ok) ok "/etc/kira/.env exists, mode 600" ;;
-    *)  bad "/etc/kira/.env mode is ${mode:-unknown}, expected 600" ;;
+    *) bad "/etc/kira/.env mode is ${mode:-unknown}, expected 600" ;;
   esac
   for key in KIRA_TOKEN KIRA_HERMES_KEY SEARXNG_SECRET; do
     secret_s="$(release_secret "$(env_val "$key")")"
-    if [ "$secret_s" = ok ]; then ok "$key generated" ; else bad "$key is empty in /etc/kira/.env"; fi
+    if [ "$secret_s" = ok ]; then ok "$key generated"; else bad "$key is empty in /etc/kira/.env"; fi
   done
 else
   bad "/etc/kira/.env missing — kira prepare did not run"
 fi
 
 for f in "$STATE/hermes/config.yaml" "$STATE/hermes/.env"; do
-  [ -s "$f" ] && ok "$f rendered" || bad "$f missing or empty"
+  if [ -s "$f" ]; then ok "$f rendered"; else bad "$f missing or empty"; fi
 done
-[ -f "$STATE/frigate/config.yml" ] && ok "frigate config seeded" || bad "frigate config not seeded"
+if [ -f "$STATE/frigate/config.yml" ]; then
+  ok "frigate config seeded"
+else
+  bad "frigate config not seeded"
+fi
 
-puid="$(env_val PUID)"; pgid="$(env_val PGID)"
-puid="${puid:-1000}"; pgid="${pgid:-1000}"
+puid="$(env_val PUID)"
+pgid="$(env_val PGID)"
+puid="${puid:-1000}"
+pgid="${pgid:-1000}"
 if [ -d "$STATE/hermes" ]; then
   IFS=$'\t' read -r owner_s owner < <(release_owner "$STATE/hermes" "$puid:$pgid")
-  [ "$owner_s" = ok ] && ok "/var/lib/kira/hermes owned by $owner" \
-    || bad "/var/lib/kira/hermes owned by ${owner:-?}, expected $puid:$pgid (Hermes cannot write its home)"
+  if [ "$owner_s" = ok ]; then
+    ok "/var/lib/kira/hermes owned by $owner"
+  else
+    bad "/var/lib/kira/hermes owned by ${owner:-?}, expected $puid:$pgid (Hermes cannot write its home)"
+  fi
 fi
 
 # --------------------------------------------------------------------- media
 section "media disk"
-media="$(env_val KIRA_MEDIA_ROOT)"; media="${media:-/srv/media}"
+media="$(env_val KIRA_MEDIA_ROOT)"
+media="${media:-/srv/media}"
 media_ok=0
 mount_s="$(release_mount "$media")"
 if [ "$mount_s" = ok ]; then
@@ -119,10 +148,14 @@ if [ "$mount_s" = ok ]; then
   for d in frigate music drop movies; do
     if [ -d "$media/$d" ]; then ok "$media/$d exists"; else bad "$media/$d missing"; fi
   done
-  [ -d "$media/drop" ] && {
+  if [ -d "$media/drop" ]; then
     IFS=$'\t' read -r owner_s owner < <(release_owner "$media/drop" "$puid:$pgid")
-    [ "$owner_s" = ok ] && ok "$media/drop owned by $owner" || bad "$media/drop owned by ${owner:-?}, expected $puid:$pgid"
-  }
+    if [ "$owner_s" = ok ]; then
+      ok "$media/drop owned by $owner"
+    else
+      bad "$media/drop owned by ${owner:-?}, expected $puid:$pgid"
+    fi
+  fi
 else
   todo "$media is not a mount point — attach/label the 4 TB disk, then restart kira.service"
 fi
@@ -151,7 +184,7 @@ if [ "$media_ok" = 1 ]; then
   if command -v docker >/dev/null 2>&1; then
     for c in kira-bridge kira-ollama kira-hermes; do
       st="$(docker inspect -f '{{.State.Status}}' "$c" 2>/dev/null)"
-      [ "$st" = running ] && ok "$c running" || bad "$c is ${st:-absent}"
+      if [ "$st" = running ]; then ok "$c running"; else bad "$c is ${st:-absent}"; fi
     done
   else
     todo "docker CLI not available"
@@ -195,16 +228,16 @@ freshness() { # freshness LABEL IMAGE CONTAINER SHIPPED_TREE
     return
   fi
   case "$stamp" in
-    ok)       ok "$label image was built from the sources this release ships (${shipped:0:8}…)" ;;
+    ok) ok "$label image was built from the sources this release ships (${shipped:0:8}…)" ;;
     no-label) warn "$label: the image behind $container carries no source stamp — built before this release or without kira update; run: kira update" ;;
-    *)        warn "$label image predates the shipped sources (built ${img_label:0:8}…, release ${shipped:0:8}…) — run: kira update" ;;
+    *) warn "$label image predates the shipped sources (built ${img_label:0:8}…, release ${shipped:0:8}…) — run: kira update" ;;
   esac
 
   IFS=$'\t' read -r container_s tag_id ctr_id < <(release_container "$image" "$container")
   case "$container_s" in
-    ok)           ok "$label: $container runs the image its tag points at" ;;
+    ok) ok "$label: $container runs the image its tag points at" ;;
     no-container) todo "$label: $container does not exist, so its image cannot be compared" ;;
-    *)            warn "$label: $container runs $(release_short "$ctr_id")… while $image is $(release_short "$tag_id")… — run: kira update" ;;
+    *) warn "$label: $container runs $(release_short "$ctr_id")… while $image is $(release_short "$tag_id")… — run: kira update" ;;
   esac
 
   # The image is right but the process is not: worth saying once, here, without
@@ -216,12 +249,13 @@ freshness() { # freshness LABEL IMAGE CONTAINER SHIPPED_TREE
   fi
 }
 
-freshness bridge kira-ai-bridge    kira-bridge /usr/share/kira/bridge
-freshness panel  kira-ai-kira-core kira-core   /usr/share/kira/kira-core
+freshness bridge kira-ai-bridge kira-bridge /usr/share/kira/bridge
+freshness panel kira-ai-kira-core kira-core /usr/share/kira/kira-core
 
 # --------------------------------------------------------------- loopback API
 section "endpoints"
-bridge_port="$(env_val BRIDGE_PORT)"; bridge_port="${bridge_port:-8787}"
+bridge_port="$(env_val BRIDGE_PORT)"
+bridge_port="${bridge_port:-8787}"
 if command -v curl >/dev/null 2>&1; then
   IFS=$'\t' read -r health_s health_detail < <(release_health "http://127.0.0.1:$bridge_port/healthz")
   if [ "$health_s" = ok ]; then
@@ -233,7 +267,7 @@ if command -v curl >/dev/null 2>&1; then
         -d '{"model":"kira","messages":[{"role":"user","content":"Reply with the single word: ready"}],"max_tokens":32}' 2>/dev/null)"
       case "$body" in
         *choices*) ok "one routed question answered through the bridge" ;;
-        *)         bad "bridge did not answer a completion: $body" ;;
+        *) bad "bridge did not answer a completion: $body" ;;
       esac
     else
       todo "no routed question sent (pass --ask to try one)"
@@ -241,9 +275,14 @@ if command -v curl >/dev/null 2>&1; then
   else
     bad "bridge is not answering on :$bridge_port/healthz (curl: ${health_detail:-no error output})"
   fi
-  panel_port="$(env_val DASHBOARD_PORT)"; panel_port="${panel_port:-8088}"
+  panel_port="$(env_val DASHBOARD_PORT)"
+  panel_port="${panel_port:-8088}"
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$panel_port/" 2>/dev/null)"
-  [ "$code" = 200 ] && ok "panel answers 200 on :$panel_port" || bad "panel answered '$code' on :$panel_port"
+  if [ "$code" = 200 ]; then
+    ok "panel answers 200 on :$panel_port"
+  else
+    bad "panel answered '$code' on :$panel_port"
+  fi
 else
   todo "curl not available"
 fi
@@ -252,7 +291,8 @@ fi
 # Talking to Home Assistant is the appliance's whole job: the house only works if
 # this answers with the token the bridge and Hermes are configured to use.
 section "home assistant"
-ha_host="$(env_val HA_HOST)"; ha_host="${ha_host:-192.168.1.10}"
+ha_host="$(env_val HA_HOST)"
+ha_host="${ha_host:-192.168.1.10}"
 ha_token="$(env_val HASS_TOKEN)"
 ha_url="http://$ha_host:8123"
 if ! command -v curl >/dev/null 2>&1; then
@@ -264,8 +304,8 @@ else
     -H "Authorization: Bearer $ha_token" "$ha_url/api/" 2>/dev/null)"
   case "$code" in
     200) ok "Home Assistant answers at $ha_url/api/" ;;
-    401|403) bad "Home Assistant at $ha_url rejected HASS_TOKEN (HTTP $code) — create a new long-lived token" ;;
-    000|'')
+    401 | 403) bad "Home Assistant at $ha_url rejected HASS_TOKEN (HTTP $code) — create a new long-lived token" ;;
+    000 | '')
       bad "Home Assistant is not reachable at $ha_url"
       if [ "$ha_host" = "192.168.1.10" ]; then
         printf '        HA_HOST is still the example value; set it in /etc/kira/.env\n'

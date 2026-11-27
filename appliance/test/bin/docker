@@ -26,80 +26,119 @@ id() { printf 'sha256:%s\n' "$(printf "$1%.0s" {1..64})"; }
 # shrug. Returning success with no output would read as "no such image" and could
 # satisfy a check that ought to fail — an unimplemented command must never look
 # like an answer. Exit 2 keeps it distinct from the 1 this stub uses for "absent".
-unknown() { printf 'stub docker: not implemented: %s\n' "$*" >&2; exit 2; }
+unknown() {
+  printf 'stub docker: not implemented: %s\n' "$*" >&2
+  exit 2
+}
 
 cmd="${1:-}"
 shift || true
 case "$cmd" in
-  image)   # image inspect -f FORMAT TAG
-    fmt="${3:-}"; tag="${!#}"
+  image) # image inspect -f FORMAT TAG
+    fmt="${3:-}"
+    tag="${!#}"
     case "$fmt" in
       *Labels*)
-        [ -f "$d/label.$tag" ] && { cat "$d/label.$tag"; exit 0; }
-        echo "<no value>"; exit 0 ;;
+        [ -f "$d/label.$tag" ] && {
+          cat "$d/label.$tag"
+          exit 0
+        }
+        echo "<no value>"
+        exit 0
+        ;;
       *Id*)
-        [ -f "$d/img.$tag" ] && { cat "$d/img.$tag"; exit 0; }
-        exit 1 ;;
+        [ -f "$d/img.$tag" ] && {
+          cat "$d/img.$tag"
+          exit 0
+        }
+        exit 1
+        ;;
       *)
-        unknown "image inspect -f $fmt" ;;
-    esac ;;
+        unknown "image inspect -f $fmt"
+        ;;
+    esac
+    ;;
   inspect) # inspect -f FORMAT NAME
-    fmt="${2:-}"; name="${3:-}"
+    fmt="${2:-}"
+    name="${3:-}"
     case "$fmt" in
       *State.Status*)
         [ -f "$d/ctr.$name" ] || exit 1
-        [ -f "$d/state.$name" ] && cat "$d/state.$name" || echo running ;;
+        [ -f "$d/state.$name" ] && cat "$d/state.$name" || echo running
+        ;;
       *Image*)
-        [ -f "$d/ctr.$name" ] && cat "$d/ctr.$name" || exit 1 ;;
+        [ -f "$d/ctr.$name" ] && cat "$d/ctr.$name" || exit 1
+        ;;
       *)
-        unknown "inspect -f $fmt" ;;
-    esac ;;
+        unknown "inspect -f $fmt"
+        ;;
+    esac
+    ;;
   compose)
-    while [ $# -gt 0 ]; do case "$1" in -f) shift 2 ;; *) break ;; esac; done
+    while [ $# -gt 0 ]; do case "$1" in -f) shift 2 ;; *) break ;; esac done
     sub="${1:-}"
     case "$sub" in
       build)
         [ -f "$d/build-fail" ] && exit 1
-        id b > "$d/img.kira-ai-bridge"
-        id c > "$d/img.kira-ai-kira-core"
+        id b >"$d/img.kira-ai-bridge"
+        id c >"$d/img.kira-ai-kira-core"
         if [ -f "$d/badlabel" ]; then
-          printf 'deadbeef\n' > "$d/label.kira-ai-bridge"
-          printf 'deadbeef\n' > "$d/label.kira-ai-kira-core"
+          printf 'deadbeef\n' >"$d/label.kira-ai-bridge"
+          printf 'deadbeef\n' >"$d/label.kira-ai-kira-core"
         else
-          printf '%s\n' "$KIRA_BRIDGE_SOURCES" > "$d/label.kira-ai-bridge"
-          printf '%s\n' "$KIRA_PANEL_SOURCES"  > "$d/label.kira-ai-kira-core"
+          printf '%s\n' "$KIRA_BRIDGE_SOURCES" >"$d/label.kira-ai-bridge"
+          printf '%s\n' "$KIRA_PANEL_SOURCES" >"$d/label.kira-ai-kira-core"
         fi
-        exit 0 ;;
+        exit 0
+        ;;
       up)
-        [ -f "$d/absent-bridge" ] || [ -f "$d/norecreate-bridge" ] \
-          || cp "$d/img.kira-ai-bridge" "$d/ctr.kira-bridge"
-        [ -f "$d/absent-panel" ] || [ -f "$d/norecreate-panel" ] \
-          || cp "$d/img.kira-ai-kira-core" "$d/ctr.kira-core"
-        exit 0 ;;
+        [ -f "$d/absent-bridge" ] || [ -f "$d/norecreate-bridge" ] ||
+          cp "$d/img.kira-ai-bridge" "$d/ctr.kira-bridge"
+        [ -f "$d/absent-panel" ] || [ -f "$d/norecreate-panel" ] ||
+          cp "$d/img.kira-ai-kira-core" "$d/ctr.kira-core"
+        exit 0
+        ;;
       exec)
         # compose exec -T SERVICE PROGRAM ... — `kira models` runs ollama and curl this
         # way. Failures are per model (`fail-pull.<model>`, `fail-create.<model>`) and
         # per step (`fail-warmup`), because "the pull failed" is only meaningful if the
         # stub knows which pull.
-        shift || true                     # past the word "exec" itself
-        while [ $# -gt 0 ]; do case "$1" in -T) shift ;; *) break ;; esac; done
-        svc="${1:-}"; shift || true
+        shift || true # past the word "exec" itself
+        while [ $# -gt 0 ]; do case "$1" in -T) shift ;; *) break ;; esac done
+        svc="${1:-}"
+        shift || true
         [ "$svc" = ollama ] || unknown "compose exec $svc"
-        prog="${1:-}"; shift || true
+        prog="${1:-}"
+        shift || true
         case "$prog" in
           ollama)
-            act="${1:-}"; shift || true
+            act="${1:-}"
+            shift || true
             case "$act" in
-              pull)   [ -f "$d/fail-pull.${1:-}" ] && exit 1; exit 0 ;;
-              create) [ -f "$d/fail-create.${1:-}" ] && exit 1; exit 0 ;;
-              *)      unknown "ollama $act" ;;
-            esac ;;
-          curl)     [ -f "$d/fail-warmup" ] && exit 1; exit 0 ;;
-          *)        unknown "exec $prog" ;;
-        esac ;;
+              pull)
+                [ -f "$d/fail-pull.${1:-}" ] && exit 1
+                exit 0
+                ;;
+              create)
+                [ -f "$d/fail-create.${1:-}" ] && exit 1
+                exit 0
+                ;;
+              *) unknown "ollama $act" ;;
+            esac
+            ;;
+          curl)
+            [ -f "$d/fail-warmup" ] && exit 1
+            exit 0
+            ;;
+          *) unknown "exec $prog" ;;
+        esac
+        ;;
       *)
-        unknown "compose $sub" ;;
-    esac ;;
+        unknown "compose $sub"
+        ;;
+    esac
+    ;;
   *)
-    unknown "$cmd" ;;
+    unknown "$cmd"
+    ;;
 esac

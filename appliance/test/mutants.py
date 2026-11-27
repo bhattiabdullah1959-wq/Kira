@@ -51,8 +51,8 @@ MUTATIONS = [
     (
         "checks.sh: a stale stamp reads as ok",
         "appliance/checks.sh",
-        "    *)                    printf 'stale\\t%s\\n' \"$label\" ;;",
-        "    *)                    printf 'ok\\t%s\\n' \"$label\" ;;",
+        "    *) printf 'stale\\t%s\\n' \"$label\" ;;",
+        "    *) printf 'ok\\t%s\\n' \"$label\" ;;",
         "verify: bridge image predates the release",
     ),
     (
@@ -79,8 +79,8 @@ MUTATIONS = [
     (
         "kira models: a failed vision pull goes unwarned",
         "appliance/kira",
-        '    || warn "vision model pull failed; camera descriptions stay unavailable"',
-        "    || true",
+        '    warn "vision model pull failed; camera descriptions stay unavailable"',
+        "    :",
         "models: a failed vision pull",
     ),
     (

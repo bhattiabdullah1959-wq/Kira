@@ -4,14 +4,20 @@
 # name makes a report asking about the wrong unit — a typo, a renamed service —
 # pass as healthy.
 set -u
-unknown() { printf 'stub systemctl: not implemented: %s\n' "$*" >&2; exit 2; }
+unknown() {
+  printf 'stub systemctl: not implemented: %s\n' "$*" >&2
+  exit 2
+}
 
 case "$*" in
-  "is-system-running")                  echo running ;;
-  "is-enabled kira.service")            echo enabled ;;
-  "is-enabled kira-models.service")     echo disabled; exit 1 ;;
-  "is-active kira.service")             echo active ;;
-  "--failed --no-legend --no-pager")    : ;;   # a healthy box lists nothing
-  *)                                    unknown "$*" ;;
+  "is-system-running") echo running ;;
+  "is-enabled kira.service") echo enabled ;;
+  "is-enabled kira-models.service")
+    echo disabled
+    exit 1
+    ;;
+  "is-active kira.service") echo active ;;
+  "--failed --no-legend --no-pager") : ;; # a healthy box lists nothing
+  *) unknown "$*" ;;
 esac
 exit 0

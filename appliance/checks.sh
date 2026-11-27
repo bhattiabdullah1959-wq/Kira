@@ -1,4 +1,8 @@
-#!/bin/sh
+#!/usr/bin/env bash
+# Bash, not sh: `local` and `${id:0:12}` are bash features, and both callers are
+# bash (kira, kira-acceptance). Saying so lets shellcheck read the file as what it
+# is instead of reporting every `local` as undefined in POSIX.
+#
 # One definition of "is this box running the release it shipped with", shared by
 # `kira verify`, `kira-acceptance` and `kira update` — the same code, so none of
 # them can disagree about it.
@@ -55,9 +59,9 @@ release_stamp() { # release_stamp IMAGE EXPECTED
   fi
   label="$(docker image inspect -f '{{index .Config.Labels "kira.sources"}}' "$image" 2>/dev/null || true)"
   case "$label" in
-    ""|"<no value>"|none) printf 'no-label\t%s\n' "$label" ;;
-    "$expected")          printf 'ok\t%s\n' "$label" ;;
-    *)                    printf 'stale\t%s\n' "$label" ;;
+    "" | "<no value>" | none) printf 'no-label\t%s\n' "$label" ;;
+    "$expected") printf 'ok\t%s\n' "$label" ;;
+    *) printf 'stale\t%s\n' "$label" ;;
   esac
 }
 
@@ -82,8 +86,8 @@ release_state() { # release_state CONTAINER
   state="$(docker inspect -f '{{.State.Status}}' "$container" 2>/dev/null || true)"
   case "$state" in
     running) status=ok ;;
-    "")      status=unknown ;;
-    *)       status=not-running ;;
+    "") status=unknown ;;
+    *) status=not-running ;;
   esac
   printf '%s\t%s\n' "$status" "$state"
 }

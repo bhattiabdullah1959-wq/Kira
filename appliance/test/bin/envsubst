@@ -7,7 +7,7 @@
 # A stand-in that always wins would mean the suite tested the stand-in, which is
 # the one thing a substitute for a system tool must not do.
 self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-IFS=: read -r -a dirs <<< "$PATH"
+IFS=: read -r -a dirs <<<"$PATH"
 for dir in "${dirs[@]}"; do
   [ -n "$dir" ] || continue
   [ "$(cd "$dir" 2>/dev/null && pwd)" = "$self" ] && continue
