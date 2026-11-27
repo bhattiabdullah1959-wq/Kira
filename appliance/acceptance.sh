@@ -166,30 +166,36 @@ fi
 # the one this image carries, and it is not getting this release's fixes.
 section "release freshness"
 
-# The three verdicts below are release_status's (appliance/checks.sh), the function
-# `kira verify` prints as PASS/FAIL. Here they are worded as the acceptance report
-# words everything else, and the severity is softened: a stale image still answers
-# questions, so it is a WARN, never a FAIL.
+# The verdicts below are appliance/checks.sh's, the functions `kira verify` prints
+# as PASS/FAIL. Here they are worded as the acceptance report words everything
+# else, and the severity is softened: a stale image still answers questions, so it
+# is a WARN, never a FAIL.
 freshness() { # freshness LABEL IMAGE CONTAINER SHIPPED_TREE
   local label="$1" image="$2" container="$3" tree="$4"
-  local stamp container_s state_s shipped img_label tag_id ctr_id state
+  local shipped stamp img_label container_s tag_id ctr_id state_s state
   if ! command -v docker >/dev/null 2>&1; then
     todo "$label: docker CLI not available, sources cannot be compared"
     return
   fi
-  IFS=$'\t' read -r stamp container_s state_s shipped img_label tag_id ctr_id state \
-    < <(release_status "$image" "$container" "$tree")
-
+  shipped="$(release_sources_hash "$tree")"
+  if [ -z "$shipped" ]; then
+    warn "$label: could not hash the shipped sources at $tree, comparison skipped"
+    return
+  fi
+  IFS=$'\t' read -r stamp img_label < <(release_stamp "$image" "$shipped")
+  if [ "$stamp" = no-image ]; then
+    todo "$label: $image does not exist, so nothing can be compared"
+    return
+  fi
   case "$stamp" in
     ok)       ok "$label image was built from the sources this release ships (${shipped:0:8}…)" ;;
-    no-hash)  warn "$label: could not hash the shipped sources at $tree, comparison skipped" ;;
     no-label) warn "$label: the image behind $container carries no source stamp — built before this release or without kira update; run: kira update" ;;
     *)        warn "$label image predates the shipped sources (built ${img_label:0:8}…, release ${shipped:0:8}…) — run: kira update" ;;
   esac
 
+  IFS=$'\t' read -r container_s tag_id ctr_id < <(release_container "$image" "$container")
   case "$container_s" in
     ok)           ok "$label: $container runs the image its tag points at" ;;
-    no-image)     warn "$label: $image is missing, so the running image cannot be compared with it" ;;
     no-container) todo "$label: $container does not exist, so its image cannot be compared" ;;
     *)            warn "$label: $container runs $(release_short "$ctr_id")… while $image is $(release_short "$tag_id")… — run: kira update" ;;
   esac
@@ -197,6 +203,7 @@ freshness() { # freshness LABEL IMAGE CONTAINER SHIPPED_TREE
   # The image is right but the process is not: worth saying once, here, without
   # turning it into a failed acceptance run. "unknown" is not repeated — the
   # container line above already said the container could not be read.
+  IFS=$'\t' read -r state_s state < <(release_state "$container")
   if [ "$state_s" = not-running ]; then
     warn "$label: $container state is '${state:-unknown}', not running"
   fi

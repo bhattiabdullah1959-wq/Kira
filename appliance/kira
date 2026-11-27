@@ -218,12 +218,15 @@ service_image_id() { # service_image_id IMAGE — shortened for display only, no
 # would put `compose up` under pull_policy for a local-only image, and this unit is
 # built on starting local images without touching the network.
 verify_stamp() { # verify_stamp SERVICE IMAGE EXPECTED
-  local service="$1" image="$2" expected="$3" got
-  got="$(docker image inspect -f '{{index .Config.Labels "kira.sources"}}' "$image" 2>/dev/null || true)"
-  if [ "$got" != "$expected" ]; then
-    die "$service: $image is stamped '${got:-nothing}', where this release's sources hash to ${expected:0:8}… — the image does not match the tree that was built (inspect: docker image inspect $image); the running containers were not replaced, and the next start of the stack will use the image now tagged"
-  fi
-  log "$service: image stamped ${expected:0:8}… (read back from $image)"
+  local service="$1" image="$2" expected="$3" stamp label
+  # EXPECTED is this run's own hash, not one re-read from disk: this must compare
+  # against what compose was actually told to build.
+  IFS=$'\t' read -r stamp label < <(release_stamp "$image" "$expected")
+  case "$stamp" in
+    ok)       log "$service: image stamped ${expected:0:8}… (read back from $image)" ;;
+    no-image) die "$service: $image is not a known image after the build, so there is nothing to compare the container with" ;;
+    *)        die "$service: $image is stamped '${label:-nothing}', where this release's sources hash to ${expected:0:8}… — the image does not match the tree that was built (inspect: docker image inspect $image); the running containers were not replaced, and the next start of the stack will use the image now tagged" ;;
+  esac
 }
 
 # `compose up -d` returning 0 says compose did what it judged necessary, not that a
@@ -232,21 +235,22 @@ verify_stamp() { # verify_stamp SERVICE IMAGE EXPECTED
 # the update would still announce success. So compare the container's image ID with
 # the image now carrying the tag — the only evidence that the switch happened.
 verify_running() { # verify_running SERVICE CONTAINER IMAGE
-  local service="$1" container="$2" image="$3" want got state want_s got_s
-  want="$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)"
-  [ -n "$want" ] || die "$service: $image is not a known image after the build, so there is nothing to compare the container with"
-  got="$(docker inspect -f '{{.Image}}' "$container" 2>/dev/null || true)"
-  [ -n "$got" ] || die "$service: $container does not exist (or could not be inspected) after compose up returned 0; check: docker compose -f $COMPOSE_FILE logs $service"
-  want_s="${want#sha256:}"; got_s="${got#sha256:}"
-  [ "$got" = "$want" ] \
-    || die "$service: $container runs ${got_s:0:12}… but the build produced ${want_s:0:12}… — not the image this release built; if compose left it in place, replace it: docker compose -f $COMPOSE_FILE up -d --force-recreate $service"
-  state="$(docker inspect -f '{{.State.Status}}' "$container" 2>/dev/null || true)"
+  local service="$1" container="$2" image="$3"
+  local container_s tag_id ctr_id state_s state
+  IFS=$'\t' read -r container_s tag_id ctr_id < <(release_container "$image" "$container")
+  case "$container_s" in
+    ok)           : ;;
+    no-image)     die "$service: $image is not a known image after the build, so there is nothing to compare the container with" ;;
+    no-container) die "$service: $container does not exist (or could not be inspected) after compose up returned 0; check: docker compose -f $COMPOSE_FILE logs $service" ;;
+    *)            die "$service: $container runs $(release_short "$ctr_id")… but the build produced $(release_short "$tag_id")… — not the image this release built; if compose left it in place, replace it: docker compose -f $COMPOSE_FILE up -d --force-recreate $service" ;;
+  esac
   # The image is right, so this is no longer an image question: whether the process
   # stays up is kira-acceptance's job. Say it, do not fail on it.
-  if [ "$state" = running ]; then
-    log "$service: $container runs the image just built (${want_s:0:12}…)"
+  IFS=$'\t' read -r state_s state < <(release_state "$container")
+  if [ "$state_s" = ok ]; then
+    log "$service: $container runs the image just built ($(release_short "$tag_id")…)"
   else
-    warn "$service: $container has the image just built but its state is '$state' — check: docker logs $container"
+    warn "$service: $container has the image just built but its state is '${state:-unknown}' — check: docker logs $container"
   fi
 }
 
@@ -308,27 +312,36 @@ bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
 
 verify_one() { # verify_one SERVICE IMAGE CONTAINER TREE
   local service="$1" image="$2" container="$3" tree="$4"
-  local stamp container_s state_s shipped label tag_id ctr_id state
+  local shipped stamp label container_s tag_id ctr_id state_s state
 
-  # The verdict is release_status's (appliance/checks.sh), the same function
-  # kira-acceptance calls; only the wording and the severity are decided here.
-  IFS=$'\t' read -r stamp container_s state_s shipped label tag_id ctr_id state \
-    < <(release_status "$image" "$container" "$tree")
+  # The verdicts are appliance/checks.sh's, the same functions kira-acceptance
+  # calls; only the wording and the severity are decided here.
+  shipped="$(release_sources_hash "$tree")"
+  if [ -z "$shipped" ]; then
+    bad "$service: could not hash the shipped sources at $tree"
+    return
+  fi
 
+  IFS=$'\t' read -r stamp label < <(release_stamp "$image" "$shipped")
+  if [ "$stamp" = no-image ]; then
+    # One finding, not three: nothing else here can be compared without an image.
+    bad "$service: $image is not a known image — check: docker image inspect $image"
+    return
+  fi
   case "$stamp" in
     ok)       ok "$service: $image carries this release's stamp (${shipped:0:8}…)" ;;
-    no-hash)  bad "$service: could not hash the shipped sources at $tree" ;;
     no-label) bad "$service: $image carries no kira.sources label — compose did not apply build.labels" ;;
     *)        bad "$service: $image is stamped ${label:0:8}… but this release hashes to ${shipped:0:8}…" ;;
   esac
 
+  IFS=$'\t' read -r container_s tag_id ctr_id < <(release_container "$image" "$container")
   case "$container_s" in
     ok)           ok "$service: $container runs the image its tag points at ($(release_short "$tag_id")…)" ;;
-    no-image)     bad "$service: $image is not a known image — check: docker image inspect $image" ;;
     no-container) bad "$service: $container does not exist — the stack is not running" ;;
     *)            bad "$service: $container runs $(release_short "$ctr_id")… but $image is $(release_short "$tag_id")…" ;;
   esac
 
+  IFS=$'\t' read -r state_s state < <(release_state "$container")
   if [ "$state_s" = ok ]; then
     ok "$service: $container is running"
   else

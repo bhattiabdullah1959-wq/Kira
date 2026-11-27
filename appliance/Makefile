@@ -177,13 +177,13 @@ check:
 	echo "  ok: kira and kira-acceptance share one parser"; \
 	echo "== the appliance ships one release check, used by both scripts"; \
 	[ -f "$(CURDIR)/checks.sh" ] || { echo "  MISSING: appliance/checks.sh" >&2; fail=1; }; \
-	grep -qE '^[[:space:]]*(function[[:space:]]+)?release_status[[:space:]]*\(\)' "$(CURDIR)/checks.sh" \
-		|| { echo "  MISSING: appliance/checks.sh does not define release_status" >&2; fail=1; }; \
+	grep -qE '^[[:space:]]*(function[[:space:]]+)?release_stamp[[:space:]]*\(\)' "$(CURDIR)/checks.sh" \
+		|| { echo "  MISSING: appliance/checks.sh does not define release_stamp" >&2; fail=1; }; \
 	grep -qF 'COPY appliance/checks.sh /usr/local/lib/kira/checks.sh' "$(CURDIR)/Containerfile" \
 		|| { echo "  MISSING: the Containerfile does not ship appliance/checks.sh" >&2; fail=1; }; \
 	for s in kira acceptance.sh; do \
-		if grep -qE '^[[:space:]]*(function[[:space:]]+)?release_status[[:space:]]*\(\)' "$(CURDIR)/$$s"; then \
-			echo "  DUPLICATE: appliance/$$s defines release_status; source /usr/local/lib/kira/checks.sh" >&2; fail=1; \
+		if grep -qE '^[[:space:]]*(function[[:space:]]+)?release_(stamp|container|state)[[:space:]]*\(\)' "$(CURDIR)/$$s"; then \
+			echo "  DUPLICATE: appliance/$$s defines a release_* check; source /usr/local/lib/kira/checks.sh" >&2; fail=1; \
 		fi; \
 		grep -qxF '. /usr/local/lib/kira/checks.sh' "$(CURDIR)/$$s" \
 			|| { echo "  NOT SOURCED: appliance/$$s does not source /usr/local/lib/kira/checks.sh" >&2; fail=1; }; \

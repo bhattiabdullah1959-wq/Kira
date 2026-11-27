@@ -37,7 +37,7 @@ else is listed under "Not verified" and never described as working.
 | Bridge apt layer | `bridge/apt-pins.txt` pins ffmpeg and its 204 dependencies at exact `=` versions, installed from `snapshot.debian.org` at `20261123T000000Z` | apt resolved the closure against that snapshot and the base image's own dpkg status; every pin checked against the index, and a wrong pin refused (stage 11), below |
 | Refresh path | `kira update` rebuilds the two images built from source (bridge, kira-core), reports the before/after image IDs and restarts the stack; `kira.service` deliberately never builds | 8 cases against a stub `docker` (stage 12), below |
 | Refresh visibility | `kira update` hashes each image's build inputs — the Dockerfile, and with it the base reference — into the `kira.sources` image label, then reads the label back off each image it built and **refuses to restart the stack** if it is missing or does not match, and after the restart **compares each container's image ID with the image it just built** rather than trusting `compose up`'s exit status, printing each service's tag ID before and after the build so a one-tag move is visible; `kira-acceptance` compares the same label with the sources this release ships for the bridge **and** the panel, so a forgotten `kira update` shows up as WARN (never a failure) | stub runs: 5 cases (stage 15) + 4 cases (stage 16), below |
-| On-box verifier | `kira verify` runs the stamp and container checks against the running engine and prints PASS/FAIL per step, exit 1 on any FAIL — the checklist below, mechanised, changing nothing. It calls the same `appliance/checks.sh` function as `kira-acceptance`, so the two cannot disagree about a stamp (stage 20) | stub runs: 6 cases (stage 19) + 5 cases (stage 20), below |
+| On-box verifier | `kira verify` runs the stamp and container checks against the running engine and prints PASS/FAIL per step, exit 1 on any FAIL — the checklist below, mechanised, changing nothing. It calls the same `appliance/checks.sh` verdicts as `kira-acceptance` and `kira update`, so none of them can disagree about a stamp (stage 20, rewritten after review) | stub runs: 6 cases (stage 19), 5 (stage 20), 7 verify + 6 acceptance + 6 update (stage-20 review), below |
 
 Stage-2 evidence (`install-ha-box.sh`, HA API stubbed to answer "API running"):
 
@@ -925,16 +925,17 @@ stub rather than the code: a hash passed in with a `sha256:` prefix made every i
 and a missing container still reported `running`. The second is the instructive one — the stub
 was kinder than a real engine, which is exactly how a check comes out green for the wrong reason.
 
-Stage-20 evidence (one check, two callers, 2026-11-27, this dev container — stub `docker` for
-both scripts):
+Stage-20 evidence (one definition, three callers, 2026-11-27, this dev container — stub `docker`
+for all three commands):
 
 `kira-acceptance` had its own copy of the stamp comparison, so it and `kira verify` could drift
-apart and leave a box that one command called current and the other stale. The verdict now comes
-from one function, `release_status` in `appliance/checks.sh` — shipped at
-`/usr/local/lib/kira/checks.sh`, and `make check` fails if either script defines its own or stops
-sourcing it. The function prints the verdict and the evidence; each caller keeps its own
-severity and wording, because a stale box is a FAIL from `kira verify` and a WARN from an
-acceptance run.
+apart and leave a box that one command called current and the other stale. The verdicts now come
+from `appliance/checks.sh` — shipped at `/usr/local/lib/kira/checks.sh`, and `make check` fails
+if any script defines its own or stops sourcing it. It is three functions, one fact each
+(`release_stamp`, `release_container`, `release_state`), because the first draft bundled them
+into one eight-field tuple and the review below explains why that was wrong. Each caller keeps
+its own severity and wording: a stale box is a FAIL from `kira verify`, a WARN from an
+acceptance run, and a refusal from `kira update`.
 
 `kira verify`, same six lines and the same exit codes after the swap:
 
@@ -967,10 +968,56 @@ not release discipline. The good case is now 30 passed / 2 skipped — two PASS 
 stage-14 evidence, one per service, for the container-against-tag check acceptance did not
 previously make.
 
-`kira update` keeps its own fail-fast pair (`verify_stamp`, `verify_running`). It has to stop
-*before* `compose up` and name the `--force-recreate` remedy in the message, and it compares the
-label against the hash it computed for this run rather than re-hashing the tree. Same fields,
-same comparison — a separate copy only in how it refuses.
+`kira update` used to keep its own fail-fast pair (`verify_stamp`, `verify_running`); after the
+review below, it calls the same three functions and keeps only what is its own — *when* to check
+(before and after `compose up`), that a miss is fatal, and the remedy in the message. It passes
+the hash it told compose to build, the one place its question genuinely differs from the other
+two's, and that difference is now a parameter instead of a copied comparison.
+
+Stage-20 review (fresh eyes, same day): the seam was one function too wide
+
+Two questions — is `release_status` the right seam, and should `kira update` use it? The first
+answered no, the second yes, so the stage was rebuilt rather than defended.
+
+**Too wide, and positional.** `release_status` answered three questions at once and returned
+eight tab-separated fields read positionally. A caller that reads seven names from eight fields
+does not error: `read` appends the extra value to the last variable, so `state` would quietly
+become `running<TAB>sha256:…` and the report would lie. The three facts also do not share a
+lifetime — update wants the stamp *before* `compose up` and the container *after*, so a bundled
+verdict is either work it does not need or a question it did not ask. It is now three functions,
+one fact each, two or three fields wide.
+
+**`EXPECTED` is the second half of the fix.** The hash to compare against is not always “this
+release”: update must compare with the hash it told compose to build, verify and acceptance with
+one computed from the tree on disk. Making it a parameter is what lets update share the function
+without either side lying about which hash it meant.
+
+**Update was the third copy and should not have been left out.** `verify_stamp` and
+`verify_running` each re-implemented a comparison the other two scripts already had. They now
+call the shared functions and keep only what is theirs: when to check, that a miss is fatal, and
+the remedy in the message. All six of its stage-17 paths print their wording unchanged.
+
+**A real bug fell out of it.** The old function read the label without first asking whether the
+image existed, so a box that had never built was told “carries no kira.sources label — compose
+did not apply build.labels”: a confident, wrong cause, and the same defect in the stage-19
+`kira verify`. A missing tag is now its own `no-image` status, and each caller says it once:
+
+```
+FAIL  bridge: kira-ai-bridge is not a known image — check: docker image inspect kira-ai-bridge
+SKIP  panel: kira-ai-kira-core does not exist, so nothing can be compared      (acceptance)
+```
+
+Re-verified against the stub `docker` after the rewrite: `kira verify` seven states (A 6 PASS/exit
+0, B 5/1, C 5/1, D 5/1, E 4/2, F 5/1, G image missing 3 PASS/1 FAIL), `kira-acceptance` six
+(A 30 passed/2 skipped/0 warned, B/C/D 1 warned each, E panel gone 3 skipped, F image absent 1
+skip and no warning), `kira update` six (happy 0, build fails 1, up leaves the old container 1,
+container absent after up 1, build lost the stamp 1, container exits after up 0 with a warning).
+`make check` green with the widened guard: no script may define any `release_*` check.
+
+Two harness faults again, recorded because each made a scenario pass for the wrong reason:
+seeding the container with the *new* image made “compose recreated it” and “compose left it”
+indistinguishable, and leaving a stale container behind the absent-panel flag turned “does not
+exist” into “runs the wrong image”. Both setups were corrected before the results above.
 
 ## Next (in order)
 
@@ -1161,10 +1208,11 @@ nothing changed.
 
 Stages 15–18 exist because the machine that wrote them has no Docker. `kira verify` now runs
 steps 1–3 on the appliance and prints PASS/FAIL per step (exit 1 on any FAIL), so start there;
-the rest are actions rather than checks. `kira-acceptance` asks the same function
-(`release_status` in `/usr/local/lib/kira/checks.sh`) and reports the same facts as a WARN, so
-the two cannot disagree about whether the box is stamped. Keep the output — the hashes and IDs
-are the evidence, not the exit codes.
+the rest are actions rather than checks. `kira-acceptance` and `kira update` ask the same three
+functions (`release_stamp`, `release_container`, `release_state` in
+`/usr/local/lib/kira/checks.sh`) and report the same facts as a WARN and as a refusal, so none of
+the three can disagree about whether the box is stamped. Keep the output — the hashes and IDs are
+the evidence, not the exit codes.
 
 ```bash
 C="-f /usr/share/kira/compose/ai-box/docker-compose.yml"
@@ -1204,15 +1252,18 @@ kira-acceptance     # want: PASS bridge image was built from the sources this re
 
 ## Decisions
 
-- **2026-11-27 — “is this box stamped” has one definition.** `kira-acceptance` compared the
-  label itself and so did `kira verify`; two copies of the same three-way comparison eventually
-  disagree, and the disagreement would surface as a box one command calls current and the other
-  calls stale. Both now call `release_status` in `appliance/checks.sh`, which returns the verdict
-  plus the evidence and holds no opinion on severity — verify renders it as PASS/FAIL,
-  acceptance as PASS/WARN. `make check` enforces the sharing: neither script may define
-  `release_status`, and both must source it. `kira update` keeps its own fail-fast pair because
-  it must refuse before `compose up` with the remedy in the message, but it compares the same
-  field against the same value.
+- **2026-11-27 — “is this box stamped” has one definition, one fact per function.**
+  `kira-acceptance` compared the label itself, so did `kira verify`, and so did `kira update`;
+  three copies of the same comparison eventually disagree, and the disagreement surfaces as a box
+  one command calls current while another calls it stale. All three now call
+  `appliance/checks.sh`, which holds no opinion on severity — verify renders a bad verdict as
+  PASS/FAIL, acceptance as PASS/WARN, update as a refusal with its remedy. The functions are
+  split per fact (`release_stamp`, `release_container`, `release_state`) rather than bundled:
+  update needs the stamp before `compose up` and the container after, and a wide function would
+  force it to ask three questions to get one answer. `release_stamp` takes the hash to compare
+  against as a parameter, because update must compare with the hash it told compose to build
+  while the other two compare with one computed from the tree. `make check` enforces the
+  sharing: no script may define any `release_*` check, and all three must source it.
 - **2026-11-25 — package for the box, not the desktop.** A bootc appliance image beats a
   desktop app for a dedicated machine; a desktop tray app is deferred. Record:
   `docs/appliance-decision.md`.
