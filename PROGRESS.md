@@ -37,7 +37,7 @@ else is listed under "Not verified" and never described as working.
 | Bridge apt layer | `bridge/apt-pins.txt` pins ffmpeg and its 204 dependencies at exact `=` versions, installed from `snapshot.debian.org` at `20261123T000000Z` | apt resolved the closure against that snapshot and the base image's own dpkg status; every pin checked against the index, and a wrong pin refused (stage 11), below |
 | Refresh path | `kira update` rebuilds the two images built from source (bridge, kira-core), reports the before/after image IDs and restarts the stack; `kira.service` deliberately never builds | 8 cases against a stub `docker` (stage 12), below |
 | Refresh visibility | `kira update` hashes each image's build inputs — the Dockerfile, and with it the base reference — into the `kira.sources` image label, then reads the label back off each image it built and **refuses to restart the stack** if it is missing or does not match, and after the restart **compares each container's image ID with the image it just built** rather than trusting `compose up`'s exit status, printing each service's tag ID before and after the build so a one-tag move is visible; `kira-acceptance` compares the same label with the sources this release ships for the bridge **and** the panel, so a forgotten `kira update` shows up as WARN (never a failure) | stub runs: 5 cases (stage 15) + 4 cases (stage 16), below |
-| On-box verifier | `kira verify` runs the stamp and container checks against the running engine and prints PASS/FAIL per step, exit 1 on any FAIL — the checklist below, mechanised, changing nothing | stub runs: 6 cases (stage 19), below |
+| On-box verifier | `kira verify` runs the stamp and container checks against the running engine and prints PASS/FAIL per step, exit 1 on any FAIL — the checklist below, mechanised, changing nothing. It calls the same `appliance/checks.sh` function as `kira-acceptance`, so the two cannot disagree about a stamp (stage 20) | stub runs: 6 cases (stage 19) + 5 cases (stage 20), below |
 
 Stage-2 evidence (`install-ha-box.sh`, HA API stubbed to answer "API running"):
 
@@ -925,6 +925,53 @@ stub rather than the code: a hash passed in with a `sha256:` prefix made every i
 and a missing container still reported `running`. The second is the instructive one — the stub
 was kinder than a real engine, which is exactly how a check comes out green for the wrong reason.
 
+Stage-20 evidence (one check, two callers, 2026-11-27, this dev container — stub `docker` for
+both scripts):
+
+`kira-acceptance` had its own copy of the stamp comparison, so it and `kira verify` could drift
+apart and leave a box that one command called current and the other stale. The verdict now comes
+from one function, `release_status` in `appliance/checks.sh` — shipped at
+`/usr/local/lib/kira/checks.sh`, and `make check` fails if either script defines its own or stops
+sourcing it. The function prints the verdict and the evidence; each caller keeps its own
+severity and wording, because a stale box is a FAIL from `kira verify` and a WARN from an
+acceptance run.
+
+`kira verify`, same six lines and the same exit codes after the swap:
+
+```
+PASS  bridge: kira-ai-bridge carries this release's stamp (55b5e817…)
+PASS  bridge: kira-bridge runs the image its tag points at (111111111111…)
+PASS  bridge: kira-bridge is running
+PASS  kira-core: kira-ai-kira-core carries this release's stamp (f332a647…)
+PASS  kira-core: kira-core runs the image its tag points at (222222222222…)
+PASS  kira-core: kira-core is running
+```
+
+`kira-acceptance`, the same function, five box states:
+
+```
+A. all good          PASS bridge … sources this release ships / PASS bridge: runs the image its
+                     tag points at / PASS panel … / PASS panel …      30 passed, 2 skipped, 0 warned
+B. bridge unstamped  WARN bridge: the image behind kira-bridge carries no source stamp …
+                                                                                   1 warned
+C. panel stale       WARN panel image predates the shipped sources (built deadbeef…,
+                     release f332a647…) — run: kira update                            1 warned
+D. bridge old image  WARN bridge: kira-bridge runs aaaaaaaaaaaa… while kira-ai-bridge is
+                     111111111111… — run: kira update                                  1 warned
+E. panel absent      SKIP panel: kira-core does not exist, so its image cannot be compared
+                                                                       no duplicate state line
+```
+
+All five exit 0 with `RESULT: pass`: the verdicts are warnings because acceptance reports health,
+not release discipline. The good case is now 30 passed / 2 skipped — two PASS lines more than the
+stage-14 evidence, one per service, for the container-against-tag check acceptance did not
+previously make.
+
+`kira update` keeps its own fail-fast pair (`verify_stamp`, `verify_running`). It has to stop
+*before* `compose up` and name the `--force-recreate` remedy in the message, and it compares the
+label against the hash it computed for this run rather than re-hashing the tree. Same fields,
+same comparison — a separate copy only in how it refuses.
+
 ## Next (in order)
 
 1. **Build the image** on a machine with rootful podman and ~15 GB free (not this dev
@@ -1114,8 +1161,10 @@ nothing changed.
 
 Stages 15–18 exist because the machine that wrote them has no Docker. `kira verify` now runs
 steps 1–3 on the appliance and prints PASS/FAIL per step (exit 1 on any FAIL), so start there;
-the rest are actions rather than checks. Keep the output — the hashes and IDs are the evidence,
-not the exit codes.
+the rest are actions rather than checks. `kira-acceptance` asks the same function
+(`release_status` in `/usr/local/lib/kira/checks.sh`) and reports the same facts as a WARN, so
+the two cannot disagree about whether the box is stamped. Keep the output — the hashes and IDs
+are the evidence, not the exit codes.
 
 ```bash
 C="-f /usr/share/kira/compose/ai-box/docker-compose.yml"
@@ -1155,6 +1204,15 @@ kira-acceptance     # want: PASS bridge image was built from the sources this re
 
 ## Decisions
 
+- **2026-11-27 — “is this box stamped” has one definition.** `kira-acceptance` compared the
+  label itself and so did `kira verify`; two copies of the same three-way comparison eventually
+  disagree, and the disagreement would surface as a box one command calls current and the other
+  calls stale. Both now call `release_status` in `appliance/checks.sh`, which returns the verdict
+  plus the evidence and holds no opinion on severity — verify renders it as PASS/FAIL,
+  acceptance as PASS/WARN. `make check` enforces the sharing: neither script may define
+  `release_status`, and both must source it. `kira update` keeps its own fail-fast pair because
+  it must refuse before `compose up` with the remedy in the message, but it compares the same
+  field against the same value.
 - **2026-11-25 — package for the box, not the desktop.** A bootc appliance image beats a
   desktop app for a dedicated machine; a desktop tray app is deferred. Record:
   `docs/appliance-decision.md`.

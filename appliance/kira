@@ -38,6 +38,11 @@ die()  { printf 'kira: %s\n' "$*" >&2; exit 1; }
 # at /usr/local/lib/kira/env.sh); see that file for why it is never sourced.
 . /usr/local/lib/kira/env.sh
 
+# "Is this box running this release" is defined once (appliance/checks.sh, shipped
+# at /usr/local/lib/kira/checks.sh) and shared with kira-acceptance, so the two
+# cannot answer differently about a box's stamp.
+. /usr/local/lib/kira/checks.sh
+
 seed() { # seed DIR SOURCE — copy defaults once, never overwrite local edits
   local dest="$1" src="$2"
   mkdir -p "$dest"
@@ -303,33 +308,28 @@ bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
 
 verify_one() { # verify_one SERVICE IMAGE CONTAINER TREE
   local service="$1" image="$2" container="$3" tree="$4"
-  local shipped label want got state want_s got_s
+  local stamp container_s state_s shipped label tag_id ctr_id state
 
-  shipped="$(sh "$tree/stamp.sh" 2>/dev/null || true)"
-  if [ -z "$shipped" ]; then
-    bad "$service: could not hash the shipped sources at $tree"
-    return
-  fi
+  # The verdict is release_status's (appliance/checks.sh), the same function
+  # kira-acceptance calls; only the wording and the severity are decided here.
+  IFS=$'\t' read -r stamp container_s state_s shipped label tag_id ctr_id state \
+    < <(release_status "$image" "$container" "$tree")
 
-  label="$(docker image inspect -f '{{index .Config.Labels "kira.sources"}}' "$image" 2>/dev/null || true)"
-  case "$label" in
-    "$shipped")            ok "$service: $image carries this release's stamp (${shipped:0:8}…)" ;;
-    ""|"<no value>"|none)  bad "$service: $image carries no kira.sources label — compose did not apply build.labels" ;;
-    *)                     bad "$service: $image is stamped ${label:0:8}… but this release hashes to ${shipped:0:8}…" ;;
+  case "$stamp" in
+    ok)       ok "$service: $image carries this release's stamp (${shipped:0:8}…)" ;;
+    no-hash)  bad "$service: could not hash the shipped sources at $tree" ;;
+    no-label) bad "$service: $image carries no kira.sources label — compose did not apply build.labels" ;;
+    *)        bad "$service: $image is stamped ${label:0:8}… but this release hashes to ${shipped:0:8}…" ;;
   esac
 
-  want="$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)"
-  got="$(docker inspect -f '{{.Image}}' "$container" 2>/dev/null || true)"
-  state="$(docker inspect -f '{{.State.Status}}' "$container" 2>/dev/null || true)"
-  want_s="${want#sha256:}"; got_s="${got#sha256:}"
-  if [ -z "$got" ]; then
-    bad "$service: $container does not exist — the stack is not running"
-  elif [ "$got" != "$want" ]; then
-    bad "$service: $container runs ${got_s:0:12}… but $image is ${want_s:0:12}…"
-  else
-    ok "$service: $container runs the image its tag points at (${want_s:0:12}…)"
-  fi
-  if [ "$state" = running ]; then
+  case "$container_s" in
+    ok)           ok "$service: $container runs the image its tag points at ($(release_short "$tag_id")…)" ;;
+    no-image)     bad "$service: $image is not a known image — check: docker image inspect $image" ;;
+    no-container) bad "$service: $container does not exist — the stack is not running" ;;
+    *)            bad "$service: $container runs $(release_short "$ctr_id")… but $image is $(release_short "$tag_id")…" ;;
+  esac
+
+  if [ "$state_s" = ok ]; then
     ok "$service: $container is running"
   else
     bad "$service: $container state is '${state:-unknown}', not running"

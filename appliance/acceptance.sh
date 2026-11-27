@@ -35,6 +35,11 @@ section() { printf '\n== %s\n' "$*"; }
 # and make check keeps either script from growing its own again.
 . /usr/local/lib/kira/env.sh
 
+# The stamp and container verdicts come from the same definition `kira verify`
+# uses (appliance/checks.sh, shipped at /usr/local/lib/kira/checks.sh). Only the
+# severity differs: a stale box is a FAIL there and a WARN here.
+. /usr/local/lib/kira/checks.sh
+
 ask=0
 for arg in "$@"; do
   case "$arg" in
@@ -161,42 +166,44 @@ fi
 # the one this image carries, and it is not getting this release's fixes.
 section "release freshness"
 
-image_label() { # image_label CONTAINER — the kira.sources label of the image it runs
-  local container="$1" image label
-  image="$(docker inspect -f '{{.Image}}' "$container" 2>/dev/null || true)"
-  [ -n "$image" ] || return 0
-  label="$(docker image inspect -f '{{index .Config.Labels "kira.sources"}}' "$image" 2>/dev/null || true)"
-  case "$label" in "<no value>"|none) label="" ;; esac
-  printf '%s' "$label"
-}
-
-freshness() { # freshness LABEL CONTAINER SHIPPED_TREE
-  local label="$1" container="$2" tree="$3" shipped built
+# The three verdicts below are release_status's (appliance/checks.sh), the function
+# `kira verify` prints as PASS/FAIL. Here they are worded as the acceptance report
+# words everything else, and the severity is softened: a stale image still answers
+# questions, so it is a WARN, never a FAIL.
+freshness() { # freshness LABEL IMAGE CONTAINER SHIPPED_TREE
+  local label="$1" image="$2" container="$3" tree="$4"
+  local stamp container_s state_s shipped img_label tag_id ctr_id state
   if ! command -v docker >/dev/null 2>&1; then
     todo "$label: docker CLI not available, sources cannot be compared"
     return
   fi
-  # A stopped container still has an image, so the comparison does not need the
-  # stack to be up — only the container to exist.
-  if ! docker inspect -f '{{.Image}}' "$container" >/dev/null 2>&1; then
-    todo "$label: $container does not exist, so its image cannot be compared"
-    return
-  fi
-  shipped="$(sh "$tree/stamp.sh" 2>/dev/null || true)"
-  built="$(image_label "$container")"
-  if [ -z "$built" ]; then
-    warn "$label: the image behind $container carries no source stamp — built before this release or without kira update; run: kira update"
-  elif [ -z "$shipped" ]; then
-    warn "$label: could not hash the shipped sources at $tree, comparison skipped"
-  elif [ "$built" = "$shipped" ]; then
-    ok "$label image was built from the sources this release ships (${shipped:0:8}…)"
-  else
-    warn "$label image predates the shipped sources (built ${built:0:8}…, release ${shipped:0:8}…) — run: kira update"
+  IFS=$'\t' read -r stamp container_s state_s shipped img_label tag_id ctr_id state \
+    < <(release_status "$image" "$container" "$tree")
+
+  case "$stamp" in
+    ok)       ok "$label image was built from the sources this release ships (${shipped:0:8}…)" ;;
+    no-hash)  warn "$label: could not hash the shipped sources at $tree, comparison skipped" ;;
+    no-label) warn "$label: the image behind $container carries no source stamp — built before this release or without kira update; run: kira update" ;;
+    *)        warn "$label image predates the shipped sources (built ${img_label:0:8}…, release ${shipped:0:8}…) — run: kira update" ;;
+  esac
+
+  case "$container_s" in
+    ok)           ok "$label: $container runs the image its tag points at" ;;
+    no-image)     warn "$label: $image is missing, so the running image cannot be compared with it" ;;
+    no-container) todo "$label: $container does not exist, so its image cannot be compared" ;;
+    *)            warn "$label: $container runs $(release_short "$ctr_id")… while $image is $(release_short "$tag_id")… — run: kira update" ;;
+  esac
+
+  # The image is right but the process is not: worth saying once, here, without
+  # turning it into a failed acceptance run. "unknown" is not repeated — the
+  # container line above already said the container could not be read.
+  if [ "$state_s" = not-running ]; then
+    warn "$label: $container state is '${state:-unknown}', not running"
   fi
 }
 
-freshness bridge kira-bridge /usr/share/kira/bridge
-freshness panel  kira-core  /usr/share/kira/kira-core
+freshness bridge kira-ai-bridge    kira-bridge /usr/share/kira/bridge
+freshness panel  kira-ai-kira-core kira-core   /usr/share/kira/kira-core
 
 # --------------------------------------------------------------- loopback API
 section "endpoints"

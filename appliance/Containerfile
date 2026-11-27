@@ -107,6 +107,9 @@ COPY config/ /usr/share/kira/defaults/
 COPY .env.example /usr/share/kira/defaults/.env.example
 # One .env parser, sourced by both helper scripts (make check enforces it).
 COPY appliance/env.sh /usr/local/lib/kira/env.sh
+# One definition of "is this box running this release", sourced by `kira verify`
+# and `kira-acceptance` so the two cannot disagree (make check enforces it).
+COPY appliance/checks.sh /usr/local/lib/kira/checks.sh
 # Two services are built from source by compose (the bridge and the panel), so
 # their build contexts have to be on the box. With a registry each would be a
 # published image instead; the registry is explicitly out of this MVP, so the
