@@ -5,7 +5,7 @@ Compose stack for a normal Linux box (`compose/ai-box`), and a Fedora bootc
 appliance image for a dedicated box (`appliance/`). Nothing talks to a cloud
 service: no accounts, no API keys, no telemetry.
 
-Last updated: 2026-11-26.
+Last updated: 2026-11-27.
 
 ## How this file is used
 
@@ -21,6 +21,7 @@ else is listed under "Not verified" and never described as working.
 | --- | --- | --- |
 | Voice stack | Whisper (STT), Piper (TTS), openWakeWord, routed through the bridge | compose file; not run against hardware |
 | Brain | Ollama + Hermes with 64k context, `config/ollama/Modelfile` | model create path in installer/`kira models`; not run |
+| Brain config | `install-ai-box.sh` renders `config/hermes/config.yaml` on every run through `scripts/render-hermes-config.sh`, so an edited `OLLAMA_BASE_URL`/`HA_HOST` is not left stale | stage-4 run (two installer runs per tree), below |
 | Home Assistant | bridge conversation/service calls, announcements, camera→satellite alert map | bridge suite: 89 passed (earlier stage) |
 | HA staging | `install-ha-box.sh` writes `secrets.yaml` from `KIRA_TOKEN`, skips it (removing any stale copy) when that token is empty, and writes the token verbatim whatever it contains | stage-2 run (4 cases) and stage-3 escaping run, below |
 | Panel | `kira-core` status/chat UI | `npm run build` passes; not run against a live bridge |
@@ -64,6 +65,28 @@ The file's own bytes carry `\\` and `\"` for case C because the token is escaped
 YAML double-quoted scalar; PyYAML unescapes it to the one literal token, which is what HA
 loads.
 
+Stage-4 evidence (`install-ai-box.sh` run end to end twice per tree: HEAD from
+`git archive`, fixed from the working tree. `docker`, `curl`, `nvidia-smi` and
+`nvidia-ctk` are stubs because this sandbox has none; `envsubst` is the real 0.21 binary
+and the rendering goes through the real `scripts/render-hermes-config.sh`):
+
+```
+run 1: .env  OLLAMA_BASE_URL=http://ollama:11434/v1      HA_HOST=192.168.1.10
+  both trees, config.yaml mode 600
+    base_url "http://ollama:11434/v1"   url "http://192.168.1.10:8123"
+
+run 2: the same .env, edited to
+       OLLAMA_BASE_URL=http://192.168.1.30:11434/v1      HA_HOST=10.20.30.40
+  HEAD  (if [ ! -f ... ])  base_url "http://ollama:11434/v1"        url "http://192.168.1.10:8123"   <- stale, the bug
+  fixed                    base_url "http://192.168.1.30:11434/v1"  url "http://10.20.30.40:8123"    <- re-rendered
+  fixed log: render-hermes: wrote config/hermes/config.yaml (endpoint http://192.168.1.30:11434/v1, model hermes3:8b-64k)
+  both trees: 0 unsubstituted ${...} left in the file
+```
+
+The old code made it worse than plain staleness: `config/hermes/.env` was rewritten on
+every run, so `HASS_URL` moved to the new `HA_HOST` while `config.yaml`'s plugin URL kept
+the old one — two components disagreeing about where Home Assistant lives.
+
 ## Next (in order)
 
 1. **Fix the remaining P1/P2 bugs** (below), one commit each, each with a run to show.
@@ -76,8 +99,6 @@ loads.
 
 ## Broken / not verified
 
-- **`install-ai-box.sh` renders `config/hermes/config.yaml` only when it is missing**, so
-  changing `OLLAMA_BASE_URL`/`HA_HOST` and re-running leaves the old endpoint. → P1-2.
 - `install-ai-box.sh` duplicates the media-root default (`KIRA_MEDIA_ROOT` is already
   resolved above it). Cosmetic. → P2-1.
 - `scripts/healthcheck.sh` writes a fixed `/tmp/kira-hc-body`; concurrent runs collide. → P2-2.
@@ -115,8 +136,13 @@ loads.
   `appliance/env.sh` shipped at `/usr/local/lib/kira/env.sh` for the image (that tree
   ships separately and does not include `scripts/`). `make check` fails on a duplicate
   definition, a missing source line, or a script that sources `.env`.
-- **2026-11-26 — no `--render` flag.** Rendering happens when the file is missing;
-  `scripts/render-hermes-config.sh` is the re-render path.
+- **2026-11-27 — the installer renders `config/hermes/config.yaml` on every run**, not only
+  when the file is missing, and calls `scripts/render-hermes-config.sh` rather than keeping
+  a second `envsubst` line of its own. `config.yaml` is generated output; the template is
+  the source, so re-rendering cannot lose a hand edit worth keeping. This supersedes the
+  2026-11-26 "render only when missing" decision, which silently kept an edited
+  `OLLAMA_BASE_URL`/`HA_HOST` out of the file. The script stays the standalone re-render
+  path (gaming mode calls it too).
 - **2026-11-26 — exact release tags, not digests, not `stable`/`latest`.** Every runtime
   image is pinned to a version that upstream actually publishes and that was checked
   against its registry API (table below). A bump is a deliberate one-line change in its

@@ -185,21 +185,19 @@ chmod 700 data || true
 if [ ! -f config/hermes/config.yaml.tmpl ]; then
   die "config/hermes/config.yaml.tmpl is missing — is this the KIRA repo?"
 fi
-# Rendered once. To re-render after editing .env, run
-# scripts/render-hermes-config.sh — it reads the same file.
-if [ ! -f config/hermes/config.yaml ]; then
-  say "rendering config/hermes/config.yaml from OLLAMA_BASE_URL=${OLLAMA_BASE_URL}"
-  # envsubst is a separate process: it only sees exported values, so pass the
-  # four template variables explicitly. Sourcing .env used to export everything
-  # as a side effect; without that, the template renders every value empty.
-  OLLAMA_BASE_URL="$OLLAMA_BASE_URL" \
-  KIRA_BRAIN_MODEL="$KIRA_BRAIN_MODEL" \
-  KIRA_VISION_MODEL="$KIRA_VISION_MODEL" \
-  HA_HOST="$HA_HOST" \
-    envsubst '${OLLAMA_BASE_URL} ${KIRA_BRAIN_MODEL} ${KIRA_VISION_MODEL} ${HA_HOST}' \
-      < config/hermes/config.yaml.tmpl > config/hermes/config.yaml
-  chmod 600 config/hermes/config.yaml
-fi
+# Rendered on every run, not only when the file is absent: the brain endpoint and
+# the HA address live in .env, and re-running the installer after editing them has
+# to pick the new values up instead of keeping the endpoint baked in last time.
+# config/hermes/config.yaml is generated — edit config/hermes/config.yaml.tmpl.
+say "rendering config/hermes/config.yaml from OLLAMA_BASE_URL=${OLLAMA_BASE_URL}, HA_HOST=${HA_HOST}"
+# The renderer is the single place that substitutes the template (gaming mode and
+# this installer both call it). It takes each variable from the environment when
+# set, so hand it the values read above — those already carry the .env defaults.
+OLLAMA_BASE_URL="$OLLAMA_BASE_URL" \
+KIRA_BRAIN_MODEL="$KIRA_BRAIN_MODEL" \
+KIRA_VISION_MODEL="$KIRA_VISION_MODEL" \
+HA_HOST="$HA_HOST" \
+  ./scripts/render-hermes-config.sh || die "could not render config/hermes/config.yaml from the template"
 
 # Hermes keeps its own .env inside /opt/data; the HA plugin reads HASS_TOKEN
 # from there. Write it without printing the value.
