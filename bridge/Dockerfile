@@ -32,11 +32,46 @@ WORKDIR /app
 #   pip-compile --generate-hashes --output-file=requirements.lock requirements.txt
 #   pip-compile --generate-hashes --output-file=requirements-dev.lock requirements-dev.txt
 COPY requirements.lock ./
+COPY apt-pins.txt /tmp/apt-pins.txt
 # ffprobe validates imported audio; yt-dlp (YouTube search metadata for the music
 # router and the read-only YouTube skill) is a Python dependency and is in the lock.
 # Neither downloads audio.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+#
+# The apt layer is pinned to snapshot.debian.org, not to a rolling mirror. The base
+# image's own /etc/apt/sources.list.d/debian.sources records 20261123T000000Z as the
+# snapshot it was built from, and these stanzas hold the build to exactly that; the names
+# travel in the URI. apt-pins.txt then lists ffmpeg and every package apt resolved for it
+# at exact `=` versions, so a changed archive, a yanked version or a dependency reshuffle
+# fails the build instead of quietly producing a different image.
+#
+# Check-Valid-Until is off because every snapshot Release file is expired by design — that
+# is what a frozen archive looks like, not a missing signature.
+#
+# To regenerate apt-pins.txt: bump the base digest first (the snapshot date has to move with
+# it, or the pins will not exist there), then point a throwaway apt at the new snapshot,
+# seed it with the new base image's /var/lib/dpkg/status, and run
+#   apt-get update && apt-get -s install --no-install-recommends ffmpeg
+# copying each `Inst <pkg> (<version> ...)` line out as `<pkg>=<version>`.
+ARG DEBIAN_SNAPSHOT=20261123T000000Z
+RUN printf '%s\n' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" \
+      'Suites: trixie trixie-updates' \
+      'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+      'Check-Valid-Until: no' \
+      '' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}" \
+      'Suites: trixie-security' \
+      'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+      'Check-Valid-Until: no' \
+      > /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::Check-Valid-Until=false update \
+    && apt-get install -y --no-install-recommends \
+         $(grep -v '^#' /tmp/apt-pins.txt | tr '\n' ' ') \
+    && rm -f /tmp/apt-pins.txt \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir --require-hashes -r requirements.lock
 
