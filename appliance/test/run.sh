@@ -287,6 +287,63 @@ want_rc 0; want_n "acceptance FAIL lines" '^FAIL' 0; want "2 warned"
 want "predates the shipped sources"; want "while kira-ai-kira-core is"
 
 # ==========================================================================
+# kira prepare — a second boot must not undo what the first one made
+# ==========================================================================
+# Setup already ran prepare once, so these are the runs every boot repeats. Two
+# different promises, deliberately separated:
+#
+#   preserved — the secrets and the files the operator may edit. A regenerated
+#               token locks the bridge out of its own configuration, and a
+#               reseeded alias file throws away their vocabulary.
+#   rewritten — the rendered config and hermes's .env are *derived*, and
+#               prepare's own comment says so ("written from the current .env
+#               every boot, so adding HASS_TOKEN later takes effect"). Pinning
+#               them to stay byte-identical would pin the bug, so the test asks
+#               for identical output while the inputs are unchanged, and for the
+#               new value to arrive after the input changes.
+
+# run.sh writes its own .env above, so a key the shipped example has may not be in
+# it. Replace-or-append, then assert the edit landed: a sed that matches nothing is
+# the quiet way a test can end up asserting a value it never set.
+set_key() { # set_key KEY VALUE
+  if grep -q "^$1=" "$work/conf/.env"; then
+    sed -i "s|^$1=.*|$1=$2|" "$work/conf/.env"
+  else
+    printf '%s=%s\n' "$1" "$2" >> "$work/conf/.env"
+  fi
+  grep -q "^$1=$2$" "$work/conf/.env" || { echo "run.sh: could not set $1 in .env" >&2; exit 2; }
+}
+
+name="prepare: a second run keeps secrets and local edits"
+stub_reset
+set_key KIRA_TOKEN hand-written-token
+printf '# a local alias edit\n' >> "$work/conf/aliases.yaml"
+cfg_before=$(sha256sum < "$work/state/hermes/config.yaml")
+henv_before=$(sha256sum < "$work/state/hermes/.env")
+run_cmd "$k" prepare
+want_rc 0
+want_not "generated"                          # every secret was already present
+want_not "created $work/conf/.env"            # no envelope rebuilt from the example
+want_not "seeded $work/conf/aliases.yaml"
+grep -q '^KIRA_TOKEN=hand-written-token$' "$work/conf/.env" \
+  || bad "KIRA_TOKEN was regenerated: the hand-written value is gone"
+grep -qF '# a local alias edit' "$work/conf/aliases.yaml" \
+  || bad "conf/aliases.yaml was overwritten"
+[ "$cfg_before" = "$(sha256sum < "$work/state/hermes/config.yaml")" ] \
+  || bad "rendered config changed although nothing it derives from did"
+[ "$henv_before" = "$(sha256sum < "$work/state/hermes/.env")" ] \
+  || bad "hermes .env changed although the .env it is built from did not"
+
+name="prepare: a changed .env reaches the rendered config"
+set_key KIRA_BRAIN_MODEL test-brain-64k
+run_cmd "$k" prepare
+want_rc 0
+grep -q 'test-brain-64k' "$work/state/hermes/config.yaml" \
+  || bad "the new KIRA_BRAIN_MODEL did not reach the rendered config"
+grep -q '^KIRA_TOKEN=hand-written-token$' "$work/conf/.env" \
+  || bad "re-rendering also regenerated the token"
+
+# ==========================================================================
 # The stubs themselves: a guard that nothing runs is only a comment
 # ==========================================================================
 # Each stub must exit 2 on a call it does not model. The verdict runs above only
