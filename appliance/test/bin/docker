@@ -76,6 +76,27 @@ case "$cmd" in
         [ -f "$d/absent-panel" ] || [ -f "$d/norecreate-panel" ] \
           || cp "$d/img.kira-ai-kira-core" "$d/ctr.kira-core"
         exit 0 ;;
+      exec)
+        # compose exec -T SERVICE PROGRAM ... — `kira models` runs ollama and curl this
+        # way. Failures are per model (`fail-pull.<model>`, `fail-create.<model>`) and
+        # per step (`fail-warmup`), because "the pull failed" is only meaningful if the
+        # stub knows which pull.
+        shift || true                     # past the word "exec" itself
+        while [ $# -gt 0 ]; do case "$1" in -T) shift ;; *) break ;; esac; done
+        svc="${1:-}"; shift || true
+        [ "$svc" = ollama ] || unknown "compose exec $svc"
+        prog="${1:-}"; shift || true
+        case "$prog" in
+          ollama)
+            act="${1:-}"; shift || true
+            case "$act" in
+              pull)   [ -f "$d/fail-pull.${1:-}" ] && exit 1; exit 0 ;;
+              create) [ -f "$d/fail-create.${1:-}" ] && exit 1; exit 0 ;;
+              *)      unknown "ollama $act" ;;
+            esac ;;
+          curl)     [ -f "$d/fail-warmup" ] && exit 1; exit 0 ;;
+          *)        unknown "exec $prog" ;;
+        esac ;;
       *)
         unknown "compose $sub" ;;
     esac ;;

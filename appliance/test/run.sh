@@ -287,6 +287,37 @@ want_rc 0; want_n "acceptance FAIL lines" '^FAIL' 0; want "2 warned"
 want "predates the shipped sources"; want "while kira-ai-kira-core is"
 
 # ==========================================================================
+# kira's own verbs: the usage line, and `models` against a stub engine
+# ==========================================================================
+# Placed before the prepare runs below, so `.env` is still the suite's own and the
+# model names are the code's defaults rather than whatever a scenario just set.
+
+name="kira: no subcommand prints the usage line"
+stub_reset
+run_cmd "$k"
+want_rc 1; want "usage: kira {prepare|models|update|verify}"
+
+name="kira: an unknown subcommand prints the same usage line"
+stub_reset
+run_cmd "$k" frobnicate
+want_rc 1; want "usage: kira {prepare|models|update|verify}"
+
+name="models: pulls, builds and reports both models"
+stub_reset; healthy
+run_cmd "$k" models
+want_rc 0
+want "pulling hermes3"                        # the base image, untagged
+want "creating hermes3:8b-64k with num_ctx"   # the 64k build from the Modelfile
+want "pulling qwen2.5vl:7b"
+want "models ready: hermes3:8b-64k, qwen2.5vl:7b"
+want_not "warm-up request failed"
+
+name="models: a failed vision pull warns and still finishes"
+stub_reset; healthy; flag "fail-pull.qwen2.5vl:7b"
+run_cmd "$k" models
+want_rc 0; want "vision model pull failed"; want "models ready: hermes3:8b-64k"
+
+# ==========================================================================
 # kira prepare — a second boot must not undo what the first one made
 # ==========================================================================
 # Setup already ran prepare once, so these are the runs every boot repeats. Two
