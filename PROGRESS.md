@@ -129,10 +129,41 @@ failure path (two Wyoming ports and the wake model removed, so 4 core checks fai
 then grep read run B's body out of the shared `/tmp/kira-hc-body`. The fixed code gives
 each run its own file, so the same overlap reports 0 DOWN.
 
+Stage-7 evidence (`make -C appliance image`, 2026-11-27, in the cloud dev container):
+
+```
+$ make -C appliance image
+sudo podman build --build-arg FEDORA_VERSION=44 --build-arg NVIDIA_DRIVER=nvidia-open \
+  --build-arg AKMODS_TAG=main-44-7.1.9-200.fc44 --tag localhost/kira-appliance:latest \
+  --file /workspace/.../appliance/Containerfile /workspace/...
+sudo: The "no new privileges" flag is set, which prevents sudo from running as root.
+make: *** [Makefile:35: image] Error 1            exit 2
+
+podman MISSING   buildah MISSING   docker MISSING
+sudo -n: exit 1 ; /etc/subuid: no entry for uid 210459331 ; newuidmap: MISSING
+    -> rootless podman is impossible too
+free disk on /: 9.7 GB   (the Makefile needs about 15 GB)
+```
+
+The build never reached the Containerfile, so this is an environment limit rather than a
+build failure: **no image was produced and no line of the Containerfile has been
+exercised.**
+
+What could be checked instead — every registry input this invocation passes resolves:
+
+```
+quay.io/fedora/fedora-bootc:44                                       HTTP 200
+ghcr.io/ublue-os/akmods:main-44-7.1.9-200.fc44                       HTTP 200
+ghcr.io/ublue-os/akmods-nvidia-open:main-44-7.1.9-200.fc44           HTTP 200
+quay.io/centos-bootc/bootc-image-builder:sha256-a829b782…7319e642    HTTP 200
+negative control: fedora/fedora-bootc:44-does-not-exist              HTTP 404
+```
+
 ## Next (in order)
 
-1. **Build the image**: `make -C appliance image`, then `qcow2`. Expected first failures:
-   the ublue akmods tag/kernel match, or Docker's Fedora repo.
+1. **Build the image** on a machine with rootful podman and ~15 GB free (not this dev
+   container): `make -C appliance image`, then `qcow2`. Expected first failures: the ublue
+   akmods tag/kernel match, or Docker's Fedora repo.
 2. **Boot it**: `make -C appliance run`, then `kira-acceptance` inside the VM (and `--ask`
    after `systemctl start kira-models`).
 3. **Upgrade path**: `bootc upgrade` → reboot → state intact → `bootc rollback`.
@@ -140,8 +171,13 @@ each run its own file, so the same overlap reports 0 DOWN.
 
 ## Broken / not verified
 
-- **The appliance image has never been built**, so nothing in `appliance/` has run in a
-  real image: units, symlinked state layout, NVIDIA modules, `kira-acceptance`.
+- **The appliance image has never been built.** `make -C appliance image` was attempted on
+  2026-11-27 and stopped on its own first line: no podman/buildah/docker in this container,
+  no root (`sudo`: "no new privileges"), no `/etc/subuid` entry or `newuidmap` for a
+  rootless fallback, and 9.7 GB free against the ~15 GB the build needs. So nothing in
+  `appliance/` has run in a real image: units, symlinked state layout, NVIDIA modules,
+  `kira-acceptance`. The four registry tags the build passes were re-verified (HTTP 200;
+  a bogus tag returns 404).
 - `bootc status` parsing in `appliance/acceptance.sh` was written from memory of the
   format and has never seen real output.
 - The Jellyfin tag was verified on its Docker Hub mirror (`linuxserver/jellyfin`);
