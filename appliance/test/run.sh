@@ -408,6 +408,9 @@ guard docker ps                                                 # top-level comm
 guard docker compose logs kira-bridge                           # compose subcommand
 guard docker image inspect -f '{{.RepoTags}}' kira-ai-bridge    # image format
 guard docker inspect -f '{{.Name}}' kira-bridge                 # container format
+guard docker compose exec -T redis ollama pull hermes3          # exec service
+guard docker compose exec -T ollama python -V                  # exec program
+guard docker compose exec -T ollama ollama rm hermes3          # exec ollama action
 guard curl http://127.0.0.1:9999/                               # URL
 # An allowed URL, so this case can only fail on the flag: the stub parses flags
 # before it looks at the URL.
