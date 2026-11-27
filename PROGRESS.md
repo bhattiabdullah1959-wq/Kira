@@ -31,6 +31,7 @@ else is listed under "Not verified" and never described as working.
 | Appliances | `appliance/Containerfile`, 3 systemd units, `config.toml`, qcow2 target, `kira-acceptance` | `make check` green; image **not built** |
 | Guards | `make check` covers unit names, compose mount paths, `.dockerignore`, `.env.example` sourcing + JSON, single `.env` parser and its sourcing | 8 negative tests, each fails with the expected single reason |
 | Installer media root | `install-ai-box.sh` resolves `KIRA_MEDIA_ROOT` once and uses that one value for the existence check, the folder creation and the log line | stage-5 run (3 cases, HEAD vs fixed), below |
+| Healthcheck | `scripts/healthcheck.sh` takes one `mktemp` body per run and removes it on exit, so two concurrent runs cannot read each other's responses | stage-6 run (two runs at once, 3 iterations), below |
 
 Stage-2 evidence (`install-ha-box.sh`, HA API stubbed to answer "API running"):
 
@@ -106,19 +107,39 @@ C. KIRA_MEDIA_ROOT blank in .env
    fixed exit 1  identical            <- the single default still applies
 ```
 
+Stage-6 evidence (`scripts/healthcheck.sh` against a fake `curl` that answers all five
+HTTP endpoints with the right body and `200`, three listening Wyoming ports and a wake
+model present, so a correct run is exit 0 with nothing DOWN):
+
+```
+control, one run at a time
+  HEAD   exit 0, 0 DOWN        fixed  exit 0, 0 DOWN
+
+two runs at once: run A parked between writing its body and grepping it, 3 iterations
+  HEAD   A exit 1, 1 DOWN (bridge DOWN http 200)   B exit 0, 0 DOWN    <- every endpoint answered 200
+         B exit 0, 0 DOWN  (same in iterations 2 and 3)
+  fixed  A exit 0, 0 DOWN                          B exit 0, 0 DOWN
+
+failure path (two Wyoming ports and the wake model removed, so 4 core checks fail)
+  HEAD   exit 1, leaves /tmp/kira-hc-body behind
+  fixed  exit 1, leaves 0 /tmp/kira-hc-body.* files   <- trap keeps the exit status
+```
+
+`bridge DOWN http 200` is the whole bug in one row: curl got the 200 and the right body,
+then grep read run B's body out of the shared `/tmp/kira-hc-body`. The fixed code gives
+each run its own file, so the same overlap reports 0 DOWN.
+
 ## Next (in order)
 
-1. **Fix the remaining P1/P2 bugs** (below), one commit each, each with a run to show.
-2. **Build the image**: `make -C appliance image`, then `qcow2`. Expected first failures:
+1. **Build the image**: `make -C appliance image`, then `qcow2`. Expected first failures:
    the ublue akmods tag/kernel match, or Docker's Fedora repo.
-3. **Boot it**: `make -C appliance run`, then `kira-acceptance` inside the VM (and `--ask`
+2. **Boot it**: `make -C appliance run`, then `kira-acceptance` inside the VM (and `--ask`
    after `systemctl start kira-models`).
-4. **Upgrade path**: `bootc upgrade` → reboot → state intact → `bootc rollback`.
-5. **Hardware pass**: HA, Frigate, Jellyfin, RTX 3060, 4 TB disk, satellites.
+3. **Upgrade path**: `bootc upgrade` → reboot → state intact → `bootc rollback`.
+4. **Hardware pass**: HA, Frigate, Jellyfin, RTX 3060, 4 TB disk, satellites.
 
 ## Broken / not verified
 
-- `scripts/healthcheck.sh` writes a fixed `/tmp/kira-hc-body`; concurrent runs collide. → P2-2.
 - **The appliance image has never been built**, so nothing in `appliance/` has run in a
   real image: units, symlinked state layout, NVIDIA modules, `kira-acceptance`.
 - `bootc status` parsing in `appliance/acceptance.sh` was written from memory of the
@@ -153,6 +174,11 @@ C. KIRA_MEDIA_ROOT blank in .env
   `appliance/env.sh` shipped at `/usr/local/lib/kira/env.sh` for the image (that tree
   ships separately and does not include `scripts/`). `make check` fails on a duplicate
   definition, a missing source line, or a script that sources `.env`.
+- **2026-11-27 — scratch files are per run, `mktemp` plus an `EXIT` trap.** A fixed
+  `/tmp/kira-hc-body` let two concurrent `scripts/healthcheck.sh` runs share one response
+  body, so a row could read another run's answer (a healthy bridge reported DOWN, and the
+  same mechanism would report a broken service OK). The trap removes the file and leaves
+  the run's own exit status alone — verified on both the exit 0 and exit 1 paths.
 - **2026-11-27 — a value gets one default, in one place.** `KIRA_MEDIA_ROOT` was defaulted
   in the "read every value once" block and again above the media-root check; the second
   copy could disagree with the first (and with what compose interpolates). The existence

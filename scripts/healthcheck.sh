@@ -33,17 +33,26 @@ AUTH="Authorization: Bearer ${KIRA_TOKEN}"
 failures=0
 rows=()
 
+# One scratch response body per run. A fixed /tmp/kira-hc-body let two concurrent
+# checks overwrite each other between curl and grep, so the answer depended on the
+# other run's timing: a healthy service could read DOWN, a broken one OK.
+BODY_FILE="$(mktemp "${TMPDIR:-/tmp}/kira-hc-body.XXXXXX")" || {
+  echo "healthcheck: cannot create a scratch file in ${TMPDIR:-/tmp}" >&2
+  exit 2
+}
+trap 'rm -f "$BODY_FILE"' EXIT
+
 check() { # check <name> <url> <auth?> [jq-ish grep]
   local name="$1" url="$2" auth="${3:-}" pattern="${4:-}"
   local code
   if [ "$auth" = "auth" ]; then
-    code=$(curl -s -o /tmp/kira-hc-body -w '%{http_code}' --max-time 5 -H "$AUTH" "$url")
+    code=$(curl -s -o "$BODY_FILE" -w '%{http_code}' --max-time 5 -H "$AUTH" "$url")
   else
-    code=$(curl -s -o /tmp/kira-hc-body -w '%{http_code}' --max-time 5 "$url")
+    code=$(curl -s -o "$BODY_FILE" -w '%{http_code}' --max-time 5 "$url")
   fi
   local ok=0
   [ "$code" = "200" ] && ok=1
-  if [ "$ok" = "1" ] && [ -n "$pattern" ] && ! grep -q "$pattern" /tmp/kira-hc-body; then
+  if [ "$ok" = "1" ] && [ -n "$pattern" ] && ! grep -q "$pattern" "$BODY_FILE"; then
     ok=0
   fi
   rows+=("$(printf '%-14s %s %s' "$name" "$([ "$ok" = 1 ] && echo OK || echo DOWN)" "http $code")")
