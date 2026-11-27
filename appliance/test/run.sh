@@ -404,21 +404,33 @@ guard() { # guard STUB ARGS...
   want_rc 2
 }
 
-guard docker ps                                                 # top-level command
-guard docker compose logs kira-bridge                           # compose subcommand
-guard docker image inspect -f '{{.RepoTags}}' kira-ai-bridge    # image format
-guard docker inspect -f '{{.Name}}' kira-bridge                 # container format
-guard docker compose exec -T redis ollama pull hermes3          # exec service
-guard docker compose exec -T ollama python -V                  # exec program
-guard docker compose exec -T ollama ollama rm hermes3          # exec ollama action
-guard curl http://127.0.0.1:9999/                               # URL
-# An allowed URL, so this case can only fail on the flag: the stub parses flags
-# before it looks at the URL.
-guard curl -I "http://127.0.0.1:$bridge_port/healthz"           # flag
-guard systemctl is-enabled nginx.service                        # unit name
-guard bootc status --verbose                                    # subcommand
-guard mountpoint -q /mnt/elsewhere                              # path
-guard nvidia-smi --query-gpu=name                               # argument
+# Grouped by stub: docker has seven because it has seven ways in (command,
+# compose verb, two inspect formats, and exec's service, program and action);
+# every other stub has one. The arguments themselves say what is not modelled, so
+# only the case that could pass for the wrong reason carries a note.
+guard docker ps
+guard docker compose logs kira-bridge
+guard docker image inspect -f '{{.RepoTags}}' kira-ai-bridge
+guard docker inspect -f '{{.Name}}' kira-bridge
+guard docker compose exec -T redis ollama pull hermes3
+guard docker compose exec -T ollama python -V
+guard docker compose exec -T ollama ollama rm hermes3
+
+# curl refuses in four places: no URL, an unmodelled URL, an unmodelled flag and an
+# unmodelled write-out. The flag case gets an allowed URL because the stub parses
+# flags first — a refused URL would hide whether the flag guard still exists. The
+# no-URL case pins the contract, not a branch: with that branch gone the URL check
+# answers the same way, and only the message on stderr differs.
+guard curl
+guard curl http://127.0.0.1:9999/
+guard curl -I "http://127.0.0.1:$bridge_port/healthz"
+guard curl -w '%{errormsg}' "http://127.0.0.1:$bridge_port/healthz"
+
+# One line each, one branch each.
+guard systemctl is-enabled nginx.service
+guard bootc status --verbose
+guard mountpoint -q /mnt/elsewhere
+guard nvidia-smi --query-gpu=name
 
 # ==========================================================================
 if [ "$fails" -eq 0 ]; then
