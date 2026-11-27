@@ -9,8 +9,10 @@
 # image are build metadata, not source dates — so this compares content.
 #
 # Called from two places, on the same inputs:
-#   trust the image   WORKDIR /app (the sources baked into the bridge image)
+#   the image build   bridge/Dockerfile, over the sources copied into /app
 #   kira-acceptance   /usr/share/kira/bridge (the sources this release ships)
+# The image records the hash in /usr/local/share/kira/sources.sha, so acceptance
+# reads a recorded value instead of executing anything inside the container.
 # Equal hashes mean the container was built from these sources; different ones
 # mean it predates them, i.e. `kira update` has not run since the upgrade.
 #

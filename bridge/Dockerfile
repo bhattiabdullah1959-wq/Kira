@@ -32,9 +32,10 @@ WORKDIR /app
 #   pip-compile --generate-hashes --output-file=requirements.lock requirements.txt
 #   pip-compile --generate-hashes --output-file=requirements-dev.lock requirements-dev.txt
 COPY requirements.lock ./
-# Both files stay in the image: apt-pins.txt so the build's pins are readable from
-# inside the container, and stamp.sh so kira-acceptance can ask the running
-# container which sources it was built from (see the comment on that file).
+# apt-pins.txt stays in the image so this build's pins are readable from inside
+# the container. stamp.sh runs during the build (further down) to record which
+# sources the image came from; kira-acceptance compares that record with the tree
+# the appliance ships.
 COPY apt-pins.txt ./
 COPY stamp.sh ./stamp.sh
 # ffprobe validates imported audio; yt-dlp (YouTube search metadata for the music
@@ -79,6 +80,11 @@ RUN printf '%s\n' \
     && pip install --no-cache-dir --require-hashes -r requirements.lock
 
 COPY kira_bridge ./kira_bridge
+
+# Record which sources this image was built from. kira-acceptance takes the same
+# hash over the sources the appliance ships and compares the two: equal means this
+# image came from that release, different means `kira update` has not run.
+RUN sh ./stamp.sh > /usr/local/share/kira/sources.sha
 
 # The SQLite file and the library live on volumes; nothing else is written.
 RUN mkdir -p /data/drop /data/music && useradd --uid 1000 --create-home kira \

@@ -36,7 +36,7 @@ else is listed under "Not verified" and never described as working.
 | Bridge base image | `bridge/Dockerfile` builds on `python:3.12-slim@sha256:191083cd…1b4b` (a real image index, not a tag: Python 3.12.16), so the OS layer is fixed too | digest resolved at the registry, HTTP 200 with a 404 control (stage 10), below |
 | Bridge apt layer | `bridge/apt-pins.txt` pins ffmpeg and its 204 dependencies at exact `=` versions, installed from `snapshot.debian.org` at `20261123T000000Z` | apt resolved the closure against that snapshot and the base image's own dpkg status; every pin checked against the index, and a wrong pin refused (stage 11), below |
 | Refresh path | `kira update` rebuilds the two images built from source (bridge, kira-core), reports the before/after image IDs and restarts the stack; `kira.service` deliberately never builds | 8 cases against a stub `docker` (stage 12), below |
-| Refresh visibility | `kira-acceptance` hashes the bridge sources inside the running container and compares them with the ones this release ships, so a forgotten `kira update` shows up as WARN (never as a failure) | stub runs: PASS, WARN, WARN-without-stamp, FAIL control (stage 13), below |
+| Refresh visibility | Both images record a hash of their own sources at build time (`/usr/local/share/kira/sources.sha`); `kira-acceptance` compares it with the sources this release ships for the bridge **and** the panel, so a forgotten `kira update` shows up as WARN (never as a failure) | stub runs: 4 cases, both containers (stage 14), below |
 
 Stage-2 evidence (`install-ha-box.sh`, HA API stubbed to answer "API running"):
 
@@ -647,6 +647,58 @@ at all, and its absence is the evidence. Case D is the control showing a warning
 real failure. `kira-acceptance -h` also stopped using a fixed line range — it now prints the
 header comment up to the first line of code.
 
+Stage 14 replaced the runtime hash with a stamp recorded at build time — the panel turned out
+to be a multi-stage image with no sources inside it — so the mechanics below are superseded
+while the behaviour and exit codes are not.
+
+Stage-14 evidence (panel coverage, 2026-11-27, this dev container. The review came first,
+because it changed the design):
+
+Fresh-eyes review of stage 13, three findings:
+
+1. **The runtime hash could not extend to the panel — the mechanism, not just the wiring, was
+   wrong.** `kira-core/Dockerfile` is multi-stage: `node:22-alpine` builds, `nginx:1.27-alpine`
+   ships only `dist/`, so `docker exec … sh /app/stamp.sh` has nothing to hash there.
+2. **Asking the container to hash itself was more than the question needs.** Both images now
+   record the hash while building, in `/usr/local/share/kira/sources.sha`, and acceptance reads
+   that value. It also means acceptance no longer executes a script inside a container to
+   answer a provenance question.
+3. A `bridge/Dockerfile` comment still said `stamp.sh` was in the image so acceptance could
+   "ask the running container", which this stage made false; corrected.
+
+Panel stamp: three layouts, then one changed input each.
+
+```
+repo kira-core                 75b4ca29ef58007f442cabaf7d3f5471d8b2d9970e3002f14009011a9d6961cd
+release tree (no node_modules) 75b4ca29…61cd   identical
+build stage (with node_modules) 75b4ca29…61cd   identical
+edited src/orb.ts              0f42644e…      changed
+edited package.json            7647ea61…      changed
+edited nginx.conf              0e7c40f8…      changed
+touched node_modules           unchanged      (not hashed)
+edited an e2e test             unchanged      (not hashed)
+```
+
+Four acceptance runs, bridge and panel in the same section:
+
+```
+A. both current          PASS bridge (b5b14fd4…)      PASS panel (75b4ca29…)
+                         28 passed, 0 failed, 2 skipped, 0 warned    RESULT: pass   exit=0
+B. bridge stale          WARN bridge predates shipped sources        PASS panel
+                         27 passed, 0 failed, 2 skipped, 1 warned    RESULT: pass   exit=0
+C. panel has no stamp    PASS bridge                              WARN panel: no source stamp
+                         27 passed, 0 failed, 2 skipped, 1 warned    RESULT: pass   exit=0
+D. neither has a stamp   WARN bridge                              WARN panel
+                         26 passed, 0 failed, 2 skipped, 2 warned    RESULT: pass   exit=0
+```
+
+`bridge/stamp.sh` and its hash are untouched by this stage (`b5b14fd4…a8d44b`), so a box that
+picked up stage 13 keeps its stamp; the panel simply gains one it never had.
+
+Not verified: neither image has been built, so the panel's `COPY --from=build /build-stamp
+/usr/local/share/kira/sources.sha` reaching the nginx stage, and the `docker exec … cat` path
+on a real container, are both untested.
+
 ## Next (in order)
 
 1. **Build the image** on a machine with rootful podman and ~15 GB free (not this dev
@@ -686,12 +738,14 @@ header comment up to the first line of code.
   version off; and the build now depends on snapshot.debian.org staying reachable — if the
   archive goes away the build fails rather than silently floating, which is the intended
   trade.
-- **The staleness check has only run under stubs, and only covers the bridge.**
-  `kira-acceptance`'s freshness section was exercised with a stub `docker` (PASS, WARN,
-  WARN-without-stamp, and a FAIL control), never against a live container, so the real
-  `docker exec kira-bridge sh /app/stamp.sh` path is unverified. It also watches the bridge
-  only: the panel (`kira-core`) is rebuilt by the same `kira update` but carries no stamp, so a
-  stale panel still goes unreported.
+- **The staleness check has only run under stubs.** `kira-acceptance`'s freshness section was
+  exercised with a stub `docker` — both current, bridge stale, panel without a stamp, neither
+  with one, and a FAIL control — never against a live container. So
+  `docker exec … cat /usr/local/share/kira/sources.sha` and the panel's
+  `COPY --from=build /build-stamp …` landing in the nginx stage are unverified. The check also
+  cannot see a release that changes only a Dockerfile or a base digest, because those are not
+  in the image to hash (the panel's `nginx.conf` and entrypoint *are* hashed, so a panel config
+  change is caught).
 - **`kira update` has only been exercised against a stub `docker`.** The control flow is
   tested (build → restart, unchanged IDs reported, a failed build leaves the containers
   alone), but the real thing on a box is not: that `docker compose build` rebuilds both images
@@ -873,7 +927,10 @@ substituting a different one.
   fails on a hand-fixable condition is one people learn to skim. The Dockerfile and the base
   digest are outside the hash (they are not in the image to hash), so a release that moves only
   the base digest is not flagged — the refresh policy moves digest and pins together, which
-  keeps that gap small.
+  keeps that gap small. Both images record the hash at build time in
+  `/usr/local/share/kira/sources.sha`: the panel is a multi-stage build that keeps only `dist/`,
+  so it cannot be hashed from inside its own container — which is why the value is baked rather
+  than computed on demand.
 - **2026-11-27 — scratch files are per run, `mktemp` plus an `EXIT` trap.** A fixed
   `/tmp/kira-hc-body` let two concurrent `scripts/healthcheck.sh` runs share one response
   body, so a row could read another run's answer (a healthy bridge reported DOWN, and the
