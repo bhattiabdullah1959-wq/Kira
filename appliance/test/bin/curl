@@ -32,6 +32,19 @@ case " $allowed " in
   *) unknown "URL $url" ;;
 esac
 
+# A health endpoint that answers but fails: what a bridge up with a dead
+# dependency looks like. Scoped to /healthz so the panel and HA checks keep their
+# answers, and it is an exit 22 with curl's own words, not a stub refusal, because
+# this is a modelled answer and not an unimplemented call.
+if [ -n "${DOCKER_STUB_DIR:-}" ] && [ -f "$DOCKER_STUB_DIR/health-fail" ]; then
+  case "$url" in
+    */healthz)
+      printf 'curl: (22) The requested URL returned error: 503\n' >&2
+      exit 22
+      ;;
+  esac
+fi
+
 case "$write_out" in
   "")             : ;;   # status-only call: success is the answer
   *http_code*)    printf 200 ;;

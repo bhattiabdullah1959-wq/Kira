@@ -58,6 +58,7 @@ ha_host=127.0.0.1
 cat > "$work/conf/.env" <<EOF
 KIRA_TOKEN=test-token
 KIRA_HERMES_KEY=test-key
+KIRA_RESEARCH_KEY=test-research-key
 SEARXNG_SECRET=test-secret
 PUID=$(id -u)
 PGID=$(id -g)
@@ -161,7 +162,29 @@ want()     { case "$out" in *"$1"*) ;; *) bad "output does not mention: $1" ;; e
 want_not() { case "$out" in *"$1"*) bad "output should not mention: $1" ;; esac; }
 want_n()   { # want_n WHAT PATTERN COUNT
   local n; n=$(printf '%s\n' "$out" | grep -cE "$2")
-  [ "$n" = "$3" ] || bad "$1: $n, wanted $3"; }
+  [ "$n" = "$3" ] || bad "$1: $n, wanted $3";
+}
+
+# For --json: the document itself must be the only thing on stdout, so stderr is
+# dropped rather than merged.
+run_stdout() {
+  scenarios=$((scenarios + 1))
+  reported=0
+  out=$("$@" 2>/dev/null); rc=$?
+  return 0
+}
+
+# run.sh writes its own .env above, so a key the shipped example has may not be in
+# it. Replace-or-append, then assert the edit landed: a sed that matches nothing is
+# the quiet way a test can end up asserting a value it never set.
+set_key() { # set_key KEY VALUE
+  if grep -q "^$1=" "$work/conf/.env"; then
+    sed -i "s|^$1=.*|$1=$2|" "$work/conf/.env"
+  else
+    printf '%s=%s\n' "$1" "$2" >> "$work/conf/.env"
+  fi
+  grep -q "^$1=$2$" "$work/conf/.env" || { echo "run.sh: could not set $1 in .env" >&2; exit 2; }
+}
 
 # ==========================================================================
 # kira verify — one PASS/FAIL line per fact, exit 1 if anything is off
@@ -169,39 +192,105 @@ want_n()   { # want_n WHAT PATTERN COUNT
 
 name="verify: everything matches"; stub_reset; healthy
 run_cmd "$k" verify
-want_rc 0; want_n "PASS lines" '^PASS' 6; want_n "FAIL lines" '^FAIL' 0
+want_rc 0; want_n "PASS lines" '^PASS' 12; want_n "FAIL lines" '^FAIL' 0
 want "all checks passed"
 
 name="verify: bridge image carries no stamp"; stub_reset; healthy; label kira-ai-bridge none
 run_cmd "$k" verify
-want_rc 1; want_n "PASS lines" '^PASS' 5; want_n "FAIL lines" '^FAIL' 1
+want_rc 1; want_n "PASS lines" '^PASS' 11; want_n "FAIL lines" '^FAIL' 1
 want "carries no kira.sources label"
 
 name="verify: bridge image predates the release"; stub_reset; healthy; label kira-ai-bridge deadbeef
 run_cmd "$k" verify
-want_rc 1; want_n "PASS lines" '^PASS' 5; want_n "FAIL lines" '^FAIL' 1
+want_rc 1; want_n "PASS lines" '^PASS' 11; want_n "FAIL lines" '^FAIL' 1
 want "is stamped deadbeef…"; want "but this release hashes to"
 
 name="verify: container runs the previous image"; stub_reset; healthy; container kira-bridge "$OLD"
 run_cmd "$k" verify
-want_rc 1; want_n "PASS lines" '^PASS' 5; want_n "FAIL lines" '^FAIL' 1
+want_rc 1; want_n "PASS lines" '^PASS' 11; want_n "FAIL lines" '^FAIL' 1
 want "runs aaaaaaaaaaaa…"; want "but kira-ai-bridge is"
 
 name="verify: container is gone"; stub_reset; healthy; rm -f "$stub/ctr.kira-bridge"
 run_cmd "$k" verify
-want_rc 1; want_n "PASS lines" '^PASS' 4; want_n "FAIL lines" '^FAIL' 2
+want_rc 1; want_n "PASS lines" '^PASS' 10; want_n "FAIL lines" '^FAIL' 2
 want "does not exist — the stack is not running"; want "state is 'unknown'"
 
 name="verify: container exists but stopped"; stub_reset; healthy; status kira-bridge exited
 run_cmd "$k" verify
-want_rc 1; want_n "PASS lines" '^PASS' 5; want_n "FAIL lines" '^FAIL' 1
+want_rc 1; want_n "PASS lines" '^PASS' 11; want_n "FAIL lines" '^FAIL' 1
 want "state is 'exited', not running"
 
 name="verify: image was never built"; stub_reset; healthy; rm -f "$stub/img.kira-ai-bridge"
 run_cmd "$k" verify
-want_rc 1; want_n "PASS lines" '^PASS' 3; want_n "FAIL lines" '^FAIL' 1
+want_rc 1; want_n "PASS lines" '^PASS' 9; want_n "FAIL lines" '^FAIL' 1
 # The absent image is one finding with the right cause, not a missing label.
 want "is not a known image"; want_not "did not apply build.labels"
+
+# --------------------------------------------------------------------------
+# assembled is not working — the three checks that used to be acceptance-only
+# --------------------------------------------------------------------------
+# A box can carry the right stamp, run the right container and still answer
+# nothing: the bridge up with a dead dependency, the 4 TB disk never attached,
+# a secret the boot never generated. Those are the failures `kira verify` is
+# meant to catch unattended, so each one is a verdict here.
+
+name="verify: the bridge answers but is unhealthy"; stub_reset; healthy; flag health-fail
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 11; want_n "FAIL lines" '^FAIL' 1
+want "bridge is not answering on :$bridge_port/healthz"; want "503"
+
+name="verify: the media disk was never attached"; stub_reset; healthy; flag no-mount
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 9; want_n "FAIL lines" '^FAIL' 1
+want "is not a mount point"; want "attach the disk"
+
+name="verify: a media directory is missing"; stub_reset; healthy; rmdir "$work/srv/media/drop"
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 11; want_n "FAIL lines" '^FAIL' 1
+want "media: missing under"; want "drop"
+mkdir -p "$work/srv/media/drop"
+
+name="verify: media directories have the wrong owner"; stub_reset; healthy
+set_key PUID 4242
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 11; want_n "FAIL lines" '^FAIL' 1
+want "media: wrong owner:"; want "expected 4242:$(id -g)"
+set_key PUID "$(id -u)"
+
+name="verify: a required secret is empty"; stub_reset; healthy
+set_key KIRA_RESEARCH_KEY ""
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 11; want_n "FAIL lines" '^FAIL' 1
+want "secrets: empty in"; want "KIRA_RESEARCH_KEY"
+set_key KIRA_RESEARCH_KEY test-research-key
+
+name="verify: the secrets file is readable by everyone"; stub_reset; healthy
+chmod 644 "$work/conf/.env"
+run_cmd "$k" verify
+want_rc 1; want_n "PASS lines" '^PASS' 11; want_n "FAIL lines" '^FAIL' 1
+want "mode is 644, expected 600"
+chmod 600 "$work/conf/.env"
+
+# --json is for whatever watches the box from outside: one document on stdout,
+# nothing else, and the same exit code the human report gives.
+name="verify --json: a healthy box is one document"
+stub_reset; healthy
+run_stdout "$k" verify --json
+want_rc 0; want '"ok": true'; want '"checked": 12'; want '"failed": 0'; want_not "PASS"
+printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is True and d["checked"] == 12 and d["failed"] == 0, d' \
+  || bad "stdout is not the documented JSON document"
+
+name="verify --json: a fault is reported in the document and the exit code"
+stub_reset; healthy; flag no-mount
+run_stdout "$k" verify --json
+want_rc 1; want '"ok": false'; want '"failed": 1'; want_not "PASS"
+printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["failed"] == 1, d' \
+  || bad "stdout is not the documented JSON document"
+
+name="verify: an unknown option is refused"
+stub_reset
+run_cmd "$k" verify --frobnicate
+want_rc 1; want "usage: kira verify [--json]"
 
 # ==========================================================================
 # kira-acceptance — the same verdicts, softened to warnings, never a failure
@@ -332,18 +421,6 @@ want_rc 0; want "vision model pull failed"; want "models ready: hermes3:8b-64k"
 #               them to stay byte-identical would pin the bug, so the test asks
 #               for identical output while the inputs are unchanged, and for the
 #               new value to arrive after the input changes.
-
-# run.sh writes its own .env above, so a key the shipped example has may not be in
-# it. Replace-or-append, then assert the edit landed: a sed that matches nothing is
-# the quiet way a test can end up asserting a value it never set.
-set_key() { # set_key KEY VALUE
-  if grep -q "^$1=" "$work/conf/.env"; then
-    sed -i "s|^$1=.*|$1=$2|" "$work/conf/.env"
-  else
-    printf '%s=%s\n' "$1" "$2" >> "$work/conf/.env"
-  fi
-  grep -q "^$1=$2$" "$work/conf/.env" || { echo "run.sh: could not set $1 in .env" >&2; exit 2; }
-}
 
 name="prepare: a second run keeps secrets and local edits"
 stub_reset

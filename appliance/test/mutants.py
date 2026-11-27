@@ -105,6 +105,27 @@ MUTATIONS = [
         "update: build fails",
     ),
     (
+        "checks.sh: an unhealthy bridge reports as ok",
+        "appliance/checks.sh",
+        '    printf \'unhealthy\\t%s\\n\' "$(printf \'%s\' "$why"',
+        '    printf \'ok\\t%s\\n\' "$(printf \'%s\' "$why"',
+        "verify: the bridge answers but is unhealthy",
+    ),
+    (
+        "checks.sh: an ownership mismatch reads as ok",
+        "appliance/checks.sh",
+        'if [ "$actual" = "$expected" ]; then',
+        'if [ 1 = 1 ]; then',
+        "verify: media directories have the wrong owner",
+    ),
+    (
+        "checks.sh: an empty secret counts as set",
+        "appliance/checks.sh",
+        'if [ -n "$2" ]; then',
+        "if true; then",
+        "verify: a required secret is empty",
+    ),
+    (
         "stub docker: compose exec accepts any service",
         "appliance/test/bin/docker",
         '        [ "$svc" = ollama ] || unknown "compose exec $svc"',

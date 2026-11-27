@@ -6,6 +6,14 @@ set -u
 unknown() { printf 'stub mountpoint: not implemented: %s\n' "$*" >&2; exit 2; }
 media=${STUB_MEDIA:?STUB_MEDIA must name the media directory}
 
+# `mountpoint` exits 1 for a path that is not a mount point; the suite uses that
+# to model a box where the 4 TB disk was never attached.
+if [ -n "${DOCKER_STUB_DIR:-}" ] && [ -f "$DOCKER_STUB_DIR/no-mount" ]; then
+  case "$# $*" in
+    "2 -q $media"|"1 $media") printf '%s is not a mountpoint\n' "$media"; exit 1 ;;
+  esac
+fi
+
 case "$# $*" in
   "2 -q $media") exit 0 ;;
   "1 $media")    printf '%s is a mountpoint\n' "$media" ;;

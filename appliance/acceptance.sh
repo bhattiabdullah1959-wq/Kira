@@ -80,10 +80,17 @@ fi
 # ------------------------------------------------------------------ prepared
 section "preparation (kira prepare)"
 if [ -s "$CONF/.env" ]; then
-  mode="$(stat -c %a "$CONF/.env" 2>/dev/null)"
-  [ "$mode" = 600 ] && ok "/etc/kira/.env exists, mode 600" || bad "/etc/kira/.env mode is ${mode:-unknown}, expected 600"
+  # The mode and presence verdicts are appliance/checks.sh's, the same functions
+  # `kira verify` fails on; only the wording and the severity are decided here.
+  IFS=$'\t' read -r mode_s mode < <(release_perms "$CONF/.env" 600)
+  case "$mode_s" in
+    ok)      ok "/etc/kira/.env exists, mode 600" ;;
+    missing) bad "/etc/kira/.env is not a file — kira prepare did not run" ;;
+    *)       bad "/etc/kira/.env mode is ${mode:-unknown}, expected 600" ;;
+  esac
   for key in KIRA_TOKEN KIRA_HERMES_KEY SEARXNG_SECRET; do
-    if [ -n "$(env_val "$key")" ]; then ok "$key generated" ; else bad "$key is empty in /etc/kira/.env"; fi
+    IFS=$'\t' read -r secret_s secret_k < <(release_secret "$key" "$(env_val "$key")")
+    if [ "$secret_s" = ok ]; then ok "$key generated" ; else bad "$key is empty in /etc/kira/.env"; fi
   done
 else
   bad "/etc/kira/.env missing — kira prepare did not run"
@@ -97,8 +104,8 @@ done
 puid="$(env_val PUID)"; pgid="$(env_val PGID)"
 puid="${puid:-1000}"; pgid="${pgid:-1000}"
 if [ -d "$STATE/hermes" ]; then
-  owner="$(stat -c '%u:%g' "$STATE/hermes" 2>/dev/null)"
-  [ "$owner" = "$puid:$pgid" ] && ok "/var/lib/kira/hermes owned by $owner" \
+  IFS=$'\t' read -r owner_s owner < <(release_owner "$STATE/hermes" "$puid:$pgid")
+  [ "$owner_s" = ok ] && ok "/var/lib/kira/hermes owned by $owner" \
     || bad "/var/lib/kira/hermes owned by ${owner:-?}, expected $puid:$pgid (Hermes cannot write its home)"
 fi
 
@@ -106,15 +113,16 @@ fi
 section "media disk"
 media="$(env_val KIRA_MEDIA_ROOT)"; media="${media:-/srv/media}"
 media_ok=0
-if mountpoint -q "$media" 2>/dev/null; then
+IFS=$'\t' read -r mount_s mount_path < <(release_mount "$media")
+if [ "$mount_s" = ok ]; then
   media_ok=1
   ok "$media is a mount point"
   for d in frigate music drop movies; do
     if [ -d "$media/$d" ]; then ok "$media/$d exists"; else bad "$media/$d missing"; fi
   done
   [ -d "$media/drop" ] && {
-    owner="$(stat -c '%u:%g' "$media/drop" 2>/dev/null)"
-    [ "$owner" = "$puid:$pgid" ] && ok "$media/drop owned by $owner" || bad "$media/drop owned by ${owner:-?}, expected $puid:$pgid"
+    IFS=$'\t' read -r owner_s owner < <(release_owner "$media/drop" "$puid:$pgid")
+    [ "$owner_s" = ok ] && ok "$media/drop owned by $owner" || bad "$media/drop owned by ${owner:-?}, expected $puid:$pgid"
   }
 else
   todo "$media is not a mount point — attach/label the 4 TB disk, then restart kira.service"
@@ -216,7 +224,8 @@ freshness panel  kira-ai-kira-core kira-core   /usr/share/kira/kira-core
 section "endpoints"
 bridge_port="$(env_val BRIDGE_PORT)"; bridge_port="${bridge_port:-8787}"
 if command -v curl >/dev/null 2>&1; then
-  if curl -fsS --max-time 5 "http://127.0.0.1:$bridge_port/healthz" >/dev/null 2>&1; then
+  IFS=$'\t' read -r health_s health_detail < <(release_health "http://127.0.0.1:$bridge_port/healthz")
+  if [ "$health_s" = ok ]; then
     ok "bridge answers on :$bridge_port/healthz"
     if [ "$ask" = 1 ]; then
       token="$(env_val KIRA_TOKEN)"
@@ -231,7 +240,7 @@ if command -v curl >/dev/null 2>&1; then
       todo "no routed question sent (pass --ask to try one)"
     fi
   else
-    bad "bridge is not answering on :$bridge_port/healthz"
+    bad "bridge is not answering on :$bridge_port/healthz (curl: ${health_detail:-no error output})"
   fi
   panel_port="$(env_val DASHBOARD_PORT)"; panel_port="${panel_port:-8088}"
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$panel_port/" 2>/dev/null)"

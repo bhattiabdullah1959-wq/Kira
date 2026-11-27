@@ -8,11 +8,14 @@
 #   kira update    rebuild the images built from source (bridge, kira-core) and
 #                  restart the stack — how a new release's Dockerfile and apt
 #                  pins reach the running containers
-#   kira verify    check what the box actually runs, against the real engine: each
-#                  image's source stamp against this release's hash, and each
-#                  container's image and state against its tag. One PASS/FAIL line
-#                  per step; exit 1 if anything fails. This is the on-box version
-#                  of checks that only ever ran against stubs.
+#   kira verify    check that the box works, not just that it is assembled: each
+#                  image's source stamp against this release's hash, each container's
+#                  image and state against its tag, the bridge answering
+#                  /healthz, the media disk mounted with the containers' ownership,
+#                  and the required secrets present. One PASS/FAIL line per fact;
+#                  --json prints the same findings as one document instead. Exit 1
+#                  if anything fails. This is the on-box version of checks that
+#                  only ever ran against stubs.
 #
 # models is a separate, resumable step on purpose: boot must not wait on 10 GB
 # of downloads.
@@ -307,8 +310,43 @@ update() {
 # the point is one line per step, so a half-working box shows all of its faults at
 # once. It changes nothing.
 fails=0
-ok()  { printf 'PASS  %s\n' "$*"; }
-bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
+verify_json=0
+results=()
+
+# Findings are collected and printed at the end, so the human report and the JSON
+# document are the same list in the same order — a --json mode that re-ran the
+# checks could disagree with the human one, which is the whole defect this file
+# exists to avoid.
+ok()  { results+=("ok"$'\t'"$*"); }
+bad() { results+=("fail"$'\t'"$*"); fails=$((fails + 1)); }
+
+# Messages are ours except curl's, which can carry anything; a JSON document that
+# only parses on good days is not machine-readable.
+json_escape() { printf '%s' "$1" | tr -d '\000-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+report() {
+  local item status message first=1
+  if [ "$verify_json" = 0 ]; then
+    for item in "${results[@]+"${results[@]}"}"; do
+      IFS=$'\t' read -r status message <<<"$item"
+      if [ "$status" = ok ]; then printf 'PASS  %s\n' "$message"; else printf 'FAIL  %s\n' "$message"; fi
+    done
+    return 0
+  fi
+  printf '{\n  "ok": %s,\n  "checked": %d,\n  "failed": %d,\n  "checks": [' \
+    "$([ "$fails" -eq 0 ] && printf true || printf false)" "${#results[@]}" "$fails"
+  for item in "${results[@]+"${results[@]}"}"; do
+    IFS=$'\t' read -r status message <<<"$item"
+    [ "$first" = 1 ] || printf ','
+    first=0
+    printf '\n    {"ok": %s, "message": "%s"}' \
+      "$([ "$status" = ok ] && printf true || printf false)" "$(json_escape "$message")"
+  done
+  printf '\n  ]\n}\n'
+}
+
+# Progress lines belong on stderr in --json mode: stdout is the document.
+say() { if [ "$verify_json" = 1 ]; then printf 'kira: %s\n' "$*" >&2; else log "$*"; fi; }
 
 verify_one() { # verify_one SERVICE IMAGE CONTAINER TREE
   local service="$1" image="$2" container="$3" tree="$4"
@@ -349,20 +387,113 @@ verify_one() { # verify_one SERVICE IMAGE CONTAINER TREE
   fi
 }
 
+# A stamped image running in a running container is not an appliance that
+# answers. These three prove the part a person would notice: the bridge replies,
+# the disk the recordings go to is there and writable by the user the containers
+# run as, and the secrets that let it talk to anything are not empty.
+verify_endpoint() {
+  local port url status why
+  port="$(env_val BRIDGE_PORT)"; port="${port:-8787}"
+  url="http://127.0.0.1:$port/healthz"
+  IFS=$'\t' read -r status why < <(release_health "$url")
+  case "$status" in
+    ok)      ok "bridge answers on :$port/healthz" ;;
+    no-curl) bad "bridge health cannot be checked: curl is not installed" ;;
+    *)       bad "bridge is not answering on :$port/healthz (curl: ${why:-no error output})" ;;
+  esac
+}
+
+verify_media() {
+  local media puid pgid status detail dir wrong=""
+  media="$(env_val KIRA_MEDIA_ROOT)"; media="${media:-/srv/media}"
+  puid="$(env_val PUID)"; puid="${puid:-1000}"
+  pgid="$(env_val PGID)"; pgid="${pgid:-1000}"
+
+  IFS=$'\t' read -r status detail < <(release_mount "$media")
+  if [ "$status" != ok ]; then
+    # prepare creates these only when the disk is mounted, so there is nothing
+    # further to learn: one finding, and the reason the stack will not start.
+    bad "media: $media is not a mount point — kira.service requires it; attach the disk, then restart kira.service"
+    return
+  fi
+  ok "media: $media is a mount point"
+
+  for dir in frigate music drop movies; do
+    [ -d "$media/$dir" ] || wrong="$wrong $dir"
+  done
+  if [ -z "$wrong" ]; then
+    ok "media: frigate, music, drop, movies exist under $media"
+  else
+    bad "media: missing under $media:$wrong — run: kira prepare"
+  fi
+
+  wrong=""
+  for dir in frigate music drop movies; do
+    [ -d "$media/$dir" ] || continue    # already reported above, not a second time
+    IFS=$'\t' read -r status detail < <(release_owner "$media/$dir" "$puid:$pgid")
+    [ "$status" = ok ] || wrong="$wrong $dir=${detail}"
+  done
+  if [ -z "$wrong" ]; then
+    ok "media: directories under $media are owned by $puid:$pgid"
+  else
+    bad "media: wrong owner:$wrong (expected $puid:$pgid) — the containers run as that user and cannot write"
+  fi
+}
+
+# Presence, not correctness: this says the box has what it needs to talk to its
+# own panel, Hermes and Home Assistant, not that those are reachable (that is the
+# acceptance report's job, and the house is not this box's to probe unattended).
+verify_secrets() {
+  local key status detail mode="" empty=""
+  IFS=$'\t' read -r status detail < <(release_perms "$CONF/.env" 600)
+  case "$status" in
+    ok)      ok "secrets: $CONF/.env is mode 600" ;;
+    missing) bad "secrets: $CONF/.env is missing — run: kira prepare" ;;
+    *)       mode="$detail"; bad "secrets: $CONF/.env mode is ${detail:-unknown}, expected 600" ;;
+  esac
+  for key in KIRA_TOKEN KIRA_HERMES_KEY KIRA_RESEARCH_KEY SEARXNG_SECRET; do
+    IFS=$'\t' read -r status detail < <(release_secret "$key" "$(env_val "$key")")
+    [ "$status" = ok ] || empty="$empty $key"
+  done
+  if [ -z "$empty" ]; then
+    ok "secrets: KIRA_TOKEN, KIRA_HERMES_KEY, KIRA_RESEARCH_KEY, SEARXNG_SECRET are set"
+  else
+    bad "secrets: empty in $CONF/.env:$empty — run: kira prepare"
+  fi
+}
+
 verify() {
   [ -s "$CONF/.env" ] || die "$CONF/.env is missing; run: kira prepare"
   command -v docker >/dev/null 2>&1 || die "docker is not installed"
-  log "checking this release against the running engine"
+  say "checking this release against the running engine"
   verify_one bridge    kira-ai-bridge    kira-bridge "$KIRA/bridge"
   verify_one kira-core kira-ai-kira-core kira-core   "$KIRA/kira-core"
-  [ "$fails" -eq 0 ] || die "$fails check(s) failed — see the FAIL lines above"
-  log "all checks passed"
+  verify_endpoint
+  verify_media
+  verify_secrets
+  report
+  if [ "$fails" -gt 0 ]; then
+    if [ "$verify_json" = 1 ]; then
+      die "$fails check(s) failed"
+    fi
+    die "$fails check(s) failed — see the FAIL lines above"
+  fi
+  say "all checks passed"
 }
 
 case "${1:-}" in
   prepare) prepare ;;
   models)  models ;;
   update)  update ;;
-  verify)  verify ;;
+  verify)
+    shift
+    for arg in "$@"; do
+      case "$arg" in
+        --json) verify_json=1 ;;
+        *) die "usage: kira verify [--json]" ;;
+      esac
+    done
+    verify
+    ;;
   *) die "usage: kira {prepare|models|update|verify}" ;;
 esac
