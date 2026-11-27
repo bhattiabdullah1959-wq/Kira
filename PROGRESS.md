@@ -215,13 +215,13 @@ exit 0
 $ wc -l requirements.lock requirements-dev.lock
    694 requirements.lock       721 requirements-dev.lock      (hash lines included)
 
-runtime pins, 24 packages: fastapi 0.165.0  starlette 1.10.0  pydantic 2.14.4
+runtime pins, 25 packages: fastapi 0.165.0  starlette 1.10.0  pydantic 2.14.4
   pydantic-core 2.50.5  anyio 4.16.0  httpx 0.29.0  httpcore 1.0.9  h11 0.16.0
   uvicorn 0.54.0  uvloop 0.23.0  httptools 0.9.0  websockets 17.4  watchfiles 1.3.0
   click 8.5.1  pyyaml 6.0.4  python-dotenv 1.2.4  mutagen 1.48.1  yt-dlp 2026.11.23
   + annotated-doc, annotated-types, certifi, idna, typing-extensions, typing-inspection,
     opentelemetry-api
-dev extras, 7 packages: pytest 9.2.0  pytest-asyncio 1.5.0  iniconfig 2.3.1
+dev extras, 6 packages: pytest 9.2.0  pytest-asyncio 1.5.0  iniconfig 2.3.1
   packaging 26.4  pluggy 1.7.0  pygments 2.21.0
 ```
 
@@ -583,6 +583,10 @@ xkb-data=2.42-1
 5. **Build the bridge image once** (`podman build -t localhost/kira-bridge bridge/`) so the
    base digest and the 205 apt pins are exercised by a real build, not only by resolution.
    See "Broken".
+6. **Make a refresh reach the running box without a hand step**: choose between
+   `up -d --build` in `kira.service` and a `kira update` subcommand that rebuilds the bridge
+   and restarts it — today that is step 8 of the refresh policy, done by hand. The first
+   routine bump is due 2026-12-27 either way.
 
 ## Broken / not verified
 
@@ -607,10 +611,106 @@ xkb-data=2.42-1
   version off; and the build now depends on snapshot.debian.org staying reachable — if the
   archive goes away the build fails rather than silently floating, which is the intended
   trade.
+- **A new appliance image does not, by itself, refresh the running bridge.** `kira.service`
+  runs `docker compose up -d` without `--build`, and the built image lives in
+  `/var/lib/docker`, which survives `bootc upgrade` — so after an upgrade the box starts a
+  bridge built from the previous sources. The refresh policy handles it by hand (step 8);
+  making the unit do `up -d --build`, or adding a `kira update` command, is Next item 6.
+  Not verified on a box either way.
 - `docker compose config` has not been run (no Docker here). Both compose files were
   parsed as YAML instead, and their image lists printed.
 - Ollama models are pinned by tag only, not digest — see "Open questions".
 - No hardware has been touched: HA, Frigate, Jellyfin, GPU, 4 TB disk.
+
+## Security refresh policy — the pinned bridge layer
+
+Pinning the apt layer to a snapshot means nothing in the bridge image changes until the pins
+are bumped. That is the price of a build that cannot drift; this section is the other half of
+the trade — when a bump happens, how it is done, and what the box runs in between.
+
+### What is frozen, and what still moves
+
+| Layer | Held by | How it moves |
+| --- | --- | --- |
+| Bridge apt packages (ffmpeg + 204) | `bridge/apt-pins.txt` at snapshot `20261123T000000Z` | a rebuild from new pins |
+| Bridge base (Debian 13.8, Python 3.12.16) | `python:3.12-slim@sha256:191083cd…1b4b` | bumping to a new digest |
+| Bridge Python packages | `requirements.lock` (25) + `requirements-dev.lock` (31, 6 of them test-only), hashed | `pip-compile`, then commit |
+| Fedora host, docker-ce, NVIDIA | `fedora-bootc:44` and the vendor repos | any appliance rebuild — no NEVRA pins |
+| Service images (ollama, frigate, …) | exact tags | an explicit `docker compose pull`, then a restart |
+
+So the box is not unpatched everywhere: the Fedora layer picks up fixes on every rebuild. It
+is the bridge's own apt layer — 205 packages — that waits for a pin bump. In that layer the
+only packages that parse untrusted input are `ffmpeg` and the libav libraries, through
+`ffprobe` on files dropped into the import folder; nothing there listens on a port.
+
+### When the pins get bumped
+
+| Trigger | Target |
+| --- | --- |
+| Routine | every **30 days**. First one due **2026-12-27** |
+| Security | a DSA covering a pinned package (or a fix for a CVE in one): within **7 days** |
+| Critical | a pinned package with a known-exploited or remotely reachable issue: **24–48 hours**, no waiting for the cycle |
+| Base image | `python:3.12-slim` moving to a new 3.12 patch: the digest **and** the snapshot move together — the pins have to exist in the archive the new image was built from |
+
+The clock is this project's, not Debian's. A 30-day cycle bounds the window at about five
+weeks worst case, and it is written down so it can be held to. Nothing enforces it
+automatically — see "What the box runs until then".
+
+### How a bump is done
+
+1. **Pick the snapshot.** The newest `YYYYMMDDThhmmssZ` whose `dists/trixie-security/Release`
+   answers 200 and carries the fixed version —
+   `https://snapshot.debian.org/archive/debian-security/<ts>/dists/trixie-security/Release`.
+2. **Re-resolve; do not hand-edit.** Same recipe as stage 11: a throwaway apt directory seeded
+   with the current base image's `/var/lib/dpkg/status`, then
+   `apt-get -s install --no-install-recommends ffmpeg`; write `bridge/apt-pins.txt` from the
+   `Inst` lines.
+3. **Keep the diff.** `git diff bridge/apt-pins.txt` is the security record: which packages
+   moved, from which version, to which.
+4. **Check it before believing it.** Every pin present in the snapshot's index at that exact
+   version; `apt-get -s` exits 0 with `0 upgraded`; a sample of debs hash-matches the index.
+5. **Test.** `pytest -q` from the dev tree against `requirements-dev.lock` (89 tests), then a
+   real `podman build -t localhost/kira-bridge bridge/` on a machine that has podman.
+6. **Commit together**: `apt-pins.txt`, the `DEBIAN_SNAPSHOT` arg (and `FROM`, if the base
+   moved), the pin table, and a new row in the log below — one commit, so the change and its
+   reason are one object.
+7. **Deliver and upgrade**: build the appliance image, get it to the box (a registry, or
+   `podman save`/`load` into the box's own storage — the MVP has no registry, see the decision
+   record), then `bootc switch`/`bootc upgrade`, reboot, `kira-acceptance`. The transport
+   syntax is bootc's own; it has not been exercised here.
+8. **Rebuild the bridge container.** This is the step that is easy to miss: `kira.service`
+   runs `docker compose up -d` **without `--build`**, and `/var/lib/docker` survives the
+   upgrade, so compose reuses the bridge image built from the *previous* sources. Until the
+   unit changes (Next item 6), run
+   `docker compose -f /usr/share/kira/compose/ai-box/docker-compose.yml build bridge` and then
+   `up -d` after the reboot.
+9. **Confirm on the box**: `docker compose … exec bridge ffmpeg -version` shows the new pin and
+   `kira-acceptance` passes.
+
+### What the box runs until then
+
+The last image that was built, tested and switched to — the top row of the log below. Nothing
+on the box updates itself: no `dnf-automatic`, no `rpm-ostreed-automatic`, no
+`unattended-upgrades`, no registry, and `kira.service` starts only what is already in
+`/var/lib/docker`. `docs/appliance-decision.md` chose that deliberately and named the registry
+as the missing piece. The consequence, stated plainly: **a box nobody refreshes keeps running
+the release it was switched to, indefinitely.** The exposure window is the 30 days of this
+policy plus however long a rebuild is put off, and putting it off is a decision someone makes
+on purpose, not an update that quietly fails.
+
+To see where a box actually stands, without trusting this file:
+
+```
+bootc status                                             # which image is running
+cat /usr/share/kira/bridge/apt-pins.txt                  # the pins shipped in that image
+docker compose -f /usr/share/kira/compose/ai-box/docker-compose.yml exec bridge ffmpeg -version
+```
+
+### Refresh log
+
+| Date | Snapshot | ffmpeg | Pins | Why | Image built |
+| --- | --- | --- | --- | --- | --- |
+| 2026-11-27 | `20261123T000000Z` | `7:7.1.5-0+deb13u1` | 205, initial | first pinning; no CVE behind it | no — no container tool here |
 
 ## Decisions
 
@@ -648,8 +748,9 @@ xkb-data=2.42-1
   `deb.debian.org` its ~200 dependencies move independently. The timestamp `20261123T000000Z`
   is not invented — the base image's own `/etc/apt/sources.list.d/debian.sources` records it
   as the snapshot that image was built from, so the apt layer is held to the same archive the
-  interpreter came from. `apt-pins.txt` carries every package as `pkg=version`, so a
-exception should be taken: if the archive loses a version, the build fails loudly.
+  interpreter came from. `apt-pins.txt` carries every package as `pkg=version`, so the
+exception is deliberate: if the archive loses a version, the build fails loudly instead of
+substituting a different one.
 - **2026-11-27 — the bridge base image is pinned by digest, the index and not the arch.**
   `python:3.12-slim` is rebuilt for every Python 3.12 patch and every Debian slim rebuild, so
   the same commit could install onto a different OS layer and the digest is the only thing
@@ -658,6 +759,15 @@ exception should be taken: if the archive loses a version, the build fails loudl
   amd64 sub-manifest is recorded for reference. A digest never moves on its own, so a bump is
   a deliberate edit to `bridge/Dockerfile` plus this table in one commit — the opposite of the
   tag behaviour the earlier stages relied on.
+- **2026-11-27 — the apt pins refresh by rebuilding, on a 30-day clock plus DSA triggers, never
+  by patching the running box.** A snapshot pin trades automatic patching for a build that
+  cannot drift, so the trade is written down instead of left implicit: a routine bump every 30
+  days (first due 2026-12-27), 7 days for a DSA touching a pinned package, 24–48 hours for a
+  known-exploited one, and the base digest moves with the snapshot in the same commit. Patching
+  in place was rejected because it would make the running box diverge from the image that can
+  be rebuilt — the exact thing the lock files, the digest and the pins exist to prevent. The
+  cost is honest: the box keeps what it was switched to until someone does this, which is why
+  the procedure and the log live in this file and not in someone's memory.
 - **2026-11-27 — scratch files are per run, `mktemp` plus an `EXIT` trap.** A fixed
   `/tmp/kira-hc-body` let two concurrent `scripts/healthcheck.sh` runs share one response
   body, so a row could read another run's answer (a healthy bridge reported DOWN, and the
@@ -695,7 +805,7 @@ exception should be taken: if the archive loses a version, the build fails loudl
   and no GHCR equivalent), so that service could never have pulled. `wyoming-whisper` is
   the published image for the faster-whisper server and takes the same flags.
 
-## Version pins — audited 2026-11-26
+## Version pins — audited 2026-11-26, extended 2026-11-27
 
 Each tag below was resolved with a registry manifest request and returned HTTP 200; the
 same request for a deliberately bogus tag returned 404, so the method discriminates.
@@ -716,8 +826,8 @@ same request for a deliberately bogus tag returned 404, so the method discrimina
 | NVIDIA kmods | `ghcr.io/ublue-os/akmods{,-nvidia-open}:main-44-7.1.9-200.fc44` | `appliance/Containerfile`, `appliance/Makefile` |
 | bootc-image-builder | `quay.io/centos-bootc/bootc-image-builder:sha256-a829b782…7319e642` | `appliance/Makefile` |
 | Fedora base | `quay.io/fedora/fedora-bootc:44` | `appliance/Containerfile` — exception, see above |
-| Bridge runtime | `bridge/requirements.lock` — 24 packages at `==` with sha256 hashes | `bridge/`, installed by `bridge/Dockerfile` |
-| Bridge tests | `bridge/requirements-dev.lock` — the same 24 plus pytest 9.2.0, pytest-asyncio 1.5.0 (7 more) | `bridge/` |
+| Bridge runtime | `bridge/requirements.lock` — 25 packages at `==` with sha256 hashes | `bridge/`, installed by `bridge/Dockerfile` |
+| Bridge tests | `bridge/requirements-dev.lock` — the same 25 plus pytest 9.2.0, pytest-asyncio 1.5.0, iniconfig, packaging, pluggy, pygments (6 more) | `bridge/` |
 | Bridge base image | `python:3.12-slim@sha256:191083cd…1b4b` (index digest; amd64 sub-manifest `sha256:4a68d316…8217`), Python 3.12.16 | `bridge/Dockerfile` |
 | Bridge OS packages | `snapshot.debian.org` `20261123T000000Z` (trixie 13.8, trixie-updates, trixie-security); `ffmpeg=7:7.1.5-0+deb13u1` plus 204 pinned dependencies | `bridge/apt-pins.txt`, rewritten sources in `bridge/Dockerfile` |
 | Brain model | `hermes3:8b` → built as `hermes3:8b-64k` from `config/ollama/Modelfile` | `.env.example` |
