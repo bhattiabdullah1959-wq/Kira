@@ -8,6 +8,11 @@
 #   kira update    rebuild the images built from source (bridge, kira-core) and
 #                  restart the stack — how a new release's Dockerfile and apt
 #                  pins reach the running containers
+#   kira verify    check what the box actually runs, against the real engine: each
+#                  image's source stamp against this release's hash, and each
+#                  container's image and state against its tag. One PASS/FAIL line
+#                  per step; exit 1 if anything fails. This is the on-box version
+#                  of checks that only ever ran against stubs.
 #
 # models is a separate, resumable step on purpose: boot must not wait on 10 GB
 # of downloads.
@@ -287,9 +292,64 @@ update() {
   log "pinned third-party images were not touched; 'docker compose pull' moves those"
 }
 
+# The on-box version of the checks in PROGRESS.md ("On-box checklist"): what the
+# release claims, verified against the engine that is actually running. Unlike
+# verify_stamp/verify_running in `update`, this does not stop at the first problem —
+# the point is one line per step, so a half-working box shows all of its faults at
+# once. It changes nothing.
+fails=0
+ok()  { printf 'PASS  %s\n' "$*"; }
+bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
+
+verify_one() { # verify_one SERVICE IMAGE CONTAINER TREE
+  local service="$1" image="$2" container="$3" tree="$4"
+  local shipped label want got state want_s got_s
+
+  shipped="$(sh "$tree/stamp.sh" 2>/dev/null || true)"
+  if [ -z "$shipped" ]; then
+    bad "$service: could not hash the shipped sources at $tree"
+    return
+  fi
+
+  label="$(docker image inspect -f '{{index .Config.Labels "kira.sources"}}' "$image" 2>/dev/null || true)"
+  case "$label" in
+    "$shipped")            ok "$service: $image carries this release's stamp (${shipped:0:8}…)" ;;
+    ""|"<no value>"|none)  bad "$service: $image carries no kira.sources label — compose did not apply build.labels" ;;
+    *)                     bad "$service: $image is stamped ${label:0:8}… but this release hashes to ${shipped:0:8}…" ;;
+  esac
+
+  want="$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)"
+  got="$(docker inspect -f '{{.Image}}' "$container" 2>/dev/null || true)"
+  state="$(docker inspect -f '{{.State.Status}}' "$container" 2>/dev/null || true)"
+  want_s="${want#sha256:}"; got_s="${got#sha256:}"
+  if [ -z "$got" ]; then
+    bad "$service: $container does not exist — the stack is not running"
+  elif [ "$got" != "$want" ]; then
+    bad "$service: $container runs ${got_s:0:12}… but $image is ${want_s:0:12}…"
+  else
+    ok "$service: $container runs the image its tag points at (${want_s:0:12}…)"
+  fi
+  if [ "$state" = running ]; then
+    ok "$service: $container is running"
+  else
+    bad "$service: $container state is '${state:-unknown}', not running"
+  fi
+}
+
+verify() {
+  [ -s "$CONF/.env" ] || die "$CONF/.env is missing; run: kira prepare"
+  command -v docker >/dev/null 2>&1 || die "docker is not installed"
+  log "checking this release against the running engine"
+  verify_one bridge    kira-ai-bridge    kira-bridge "$KIRA/bridge"
+  verify_one kira-core kira-ai-kira-core kira-core   "$KIRA/kira-core"
+  [ "$fails" -eq 0 ] || die "$fails check(s) failed — see the FAIL lines above"
+  log "all checks passed"
+}
+
 case "${1:-}" in
   prepare) prepare ;;
   models)  models ;;
   update)  update ;;
-  *) die "usage: kira {prepare|models|update}" ;;
+  verify)  verify ;;
+  *) die "usage: kira {prepare|models|update|verify}" ;;
 esac

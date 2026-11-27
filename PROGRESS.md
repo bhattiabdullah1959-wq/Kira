@@ -37,6 +37,7 @@ else is listed under "Not verified" and never described as working.
 | Bridge apt layer | `bridge/apt-pins.txt` pins ffmpeg and its 204 dependencies at exact `=` versions, installed from `snapshot.debian.org` at `20261123T000000Z` | apt resolved the closure against that snapshot and the base image's own dpkg status; every pin checked against the index, and a wrong pin refused (stage 11), below |
 | Refresh path | `kira update` rebuilds the two images built from source (bridge, kira-core), reports the before/after image IDs and restarts the stack; `kira.service` deliberately never builds | 8 cases against a stub `docker` (stage 12), below |
 | Refresh visibility | `kira update` hashes each image's build inputs — the Dockerfile, and with it the base reference — into the `kira.sources` image label, then reads the label back off each image it built and **refuses to restart the stack** if it is missing or does not match, and after the restart **compares each container's image ID with the image it just built** rather than trusting `compose up`'s exit status, printing each service's tag ID before and after the build so a one-tag move is visible; `kira-acceptance` compares the same label with the sources this release ships for the bridge **and** the panel, so a forgotten `kira update` shows up as WARN (never a failure) | stub runs: 5 cases (stage 15) + 4 cases (stage 16), below |
+| On-box verifier | `kira verify` runs the stamp and container checks against the running engine and prints PASS/FAIL per step, exit 1 on any FAIL — the checklist below, mechanised, changing nothing | stub runs: 6 cases (stage 19), below |
 
 Stage-2 evidence (`install-ha-box.sh`, HA API stubbed to answer "API running"):
 
@@ -896,6 +897,34 @@ Stage-18 review, fresh eyes (2026-11-27):
    the kind of thing that becomes wrong later; with the branch gone, shortening is purely
    cosmetic and the comment now says so.
 
+Stage-19 evidence (a runnable on-box check, 2026-11-27, this dev container — stub `docker`, so
+the command is verified and the engine is not):
+
+`kira verify` performs what the previous stage wrote down as a manual checklist: each image's
+`kira.sources` label against the hash of the shipped tree, and each container's image and state
+against its tag. Unlike the checks inside `kira update`, it does not stop at the first problem —
+one line per step is the point, so a half-working box shows all of its faults at once. Exit 1 if
+anything failed; it changes nothing.
+
+```
+A. all good             6 PASS, 0 FAIL   exit=0
+B. no stamp on bridge   5 PASS, 1 FAIL   exit=1  “bridge: kira-ai-bridge carries no kira.sources
+                                                  label — compose did not apply build.labels”
+C. stale panel stamp    5 PASS, 1 FAIL   exit=1  “kira-core: … is stamped deadbeef… but this
+                                                  release hashes to f332a647…”
+D. bridge on old image  5 PASS, 1 FAIL   exit=1  “bridge: kira-bridge runs aaaaaaaaaaaa… but
+                                                  kira-ai-bridge is 111111111111…”
+E. panel container gone 4 PASS, 2 FAIL   exit=1  “kira-core: kira-core does not exist — the stack
+                                                  is not running” + “state is 'unknown', …”
+F. bridge exited        5 PASS, 1 FAIL   exit=1  “bridge: kira-bridge state is 'exited', not
+                                                  running”
+```
+
+Two harness corrections were needed before those numbers meant anything, and both were in the
+stub rather than the code: a hash passed in with a `sha256:` prefix made every image look stale,
+and a missing container still reported `running`. The second is the instructive one — the stub
+was kinder than a real engine, which is exactly how a check comes out green for the wrong reason.
+
 ## Next (in order)
 
 1. **Build the image** on a machine with rootful podman and ~15 GB free (not this dev
@@ -1083,12 +1112,16 @@ nothing changed.
 
 ## On-box checklist — the checks that have only run against stubs
 
-Stages 15–18 exist because the machine that wrote them has no Docker. These commands settle it
-on the appliance; run them after a `bootc upgrade` and keep the output — the hashes and IDs are
-the evidence, not the exit codes.
+Stages 15–18 exist because the machine that wrote them has no Docker. `kira verify` now runs
+steps 1–3 on the appliance and prints PASS/FAIL per step (exit 1 on any FAIL), so start there;
+the rest are actions rather than checks. Keep the output — the hashes and IDs are the evidence,
+not the exit codes.
 
 ```bash
 C="-f /usr/share/kira/compose/ai-box/docker-compose.yml"
+
+# 0. steps 1–3 in one command, PASS/FAIL per step, exit 1 on any FAIL
+kira verify
 
 # 1. does compose apply build.labels at all? the one link nothing here could test
 docker image inspect -f '{{index .Config.Labels "kira.sources"}}' kira-ai-bridge kira-ai-kira-core
@@ -1335,4 +1368,5 @@ make -C appliance image          # build the image (rootful podman, several GB)
 make -C appliance qcow2          # convert to output/qcow2/disk.qcow2
 make -C appliance run            # boot it in QEMU (throwaway overlay)
 kira-acceptance                  # inside the booted image
+kira verify                      # inside the appliance: stamps and containers vs this release
 ```
