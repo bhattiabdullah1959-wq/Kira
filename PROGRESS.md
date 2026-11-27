@@ -36,7 +36,7 @@ else is listed under "Not verified" and never described as working.
 | Bridge base image | `bridge/Dockerfile` builds on `python:3.12-slim@sha256:191083cd…1b4b` (a real image index, not a tag: Python 3.12.16), so the OS layer is fixed too | digest resolved at the registry, HTTP 200 with a 404 control (stage 10), below |
 | Bridge apt layer | `bridge/apt-pins.txt` pins ffmpeg and its 204 dependencies at exact `=` versions, installed from `snapshot.debian.org` at `20261123T000000Z` | apt resolved the closure against that snapshot and the base image's own dpkg status; every pin checked against the index, and a wrong pin refused (stage 11), below |
 | Refresh path | `kira update` rebuilds the two images built from source (bridge, kira-core), reports the before/after image IDs and restarts the stack; `kira.service` deliberately never builds | 8 cases against a stub `docker` (stage 12), below |
-| Refresh visibility | `kira update` hashes each image's build inputs — the Dockerfile, and with it the base reference — into the `kira.sources` image label, then reads the label back off each image it built and **refuses to restart the stack** if it is missing or does not match; `kira-acceptance` compares the same label with the sources this release ships for the bridge **and** the panel, so a forgotten `kira update` shows up as WARN (never a failure) | stub runs: 5 cases (stage 15) + 4 cases (stage 16), below |
+| Refresh visibility | `kira update` hashes each image's build inputs — the Dockerfile, and with it the base reference — into the `kira.sources` image label, then reads the label back off each image it built and **refuses to restart the stack** if it is missing or does not match, and after the restart **compares each container's image ID with the image it just built** rather than trusting `compose up`'s exit status; `kira-acceptance` compares the same label with the sources this release ships for the bridge **and** the panel, so a forgotten `kira update` shows up as WARN (never a failure) | stub runs: 5 cases (stage 15) + 4 cases (stage 16), below |
 
 Stage-2 evidence (`install-ha-box.sh`, HA API stubbed to answer "API running"):
 
@@ -804,6 +804,29 @@ Stage-16 review, fresh eyes (2026-11-27):
    start on), and verifying even when the image IDs did not move (the label is the thing being
    checked, not the ID).
 
+Stage-17 evidence (the stack actually switched, 2026-11-27, this dev container — stub `docker`
+modelling image and container IDs, so no real recreate happened here):
+
+`docker compose up -d` exiting 0 proves compose was satisfied, not that a container was
+replaced. `kira update` now compares each container's `.Image` with the ID of the image the
+build just tagged, and stops — after the restart, with the fix in the message — when they
+disagree:
+
+```
+A. both recreated      bridge: kira-bridge runs the image just built (111111111111…)
+                       kira-core: kira-core runs the image just built (222222222222…)   exit=0
+B. bridge left behind  bridge: kira-bridge still runs aaaaaaaaaaaa… but the build produced
+                       111111111111… — compose up did not recreate it; fix: docker compose
+                       -f …/docker-compose.yml up -d --force-recreate bridge            exit=1
+C. panel never started kira-core: kira-core was not started by compose up; check: docker
+                       compose -f …/docker-compose.yml logs kira-core                    exit=1
+D. new image, exited   bridge: kira-bridge has the image just built but its state is
+                       'exited' — check: docker logs kira-bridge          WARN only,       exit=0
+```
+
+D is deliberately not fatal: the image is the right one, so whether the process stays up is a
+health question, and `kira-acceptance` plus the healthcheck already answer it.
+
 ## Next (in order)
 
 1. **Build the image** on a machine with rootful podman and ~15 GB free (not this dev
@@ -843,6 +866,10 @@ Stage-16 review, fresh eyes (2026-11-27):
   version off; and the build now depends on snapshot.debian.org staying reachable — if the
   archive goes away the build fails rather than silently floating, which is the intended
   trade.
+- **The container comparison has also only run against a stub.** Stage 17's check is exercised
+  with a stub `docker` that models image IDs; it is not known from here whether compose ever
+  really leaves an old container in place on this appliance, and the non-`running` warning path
+  was only simulated in a stub.
 - **The read-back assumes compose v2 honours the top-level `name: kira-ai`.** That pin is what
   makes the image `kira-ai-bridge`; a v1 `docker-compose` would ignore it, derive `ai-box-bridge`
   from the directory, and `kira update` would stop with “stamped 'nothing'”. The appliance
@@ -928,6 +955,8 @@ automatically — see "What the box runs until then".
    images (bridge and kira-core), prints the image IDs before and after so the change is
    visible, reads the source stamp back off each image, and only then restarts the stack. A
    failed build, or a stamp that did not land in the image, leaves the running containers alone.
+   After the restart it confirms each container is running the image that was just built, and
+   refuses to call the update done if one is still on the previous image.
 9. **Confirm on the box**: `kira update` reported the IDs moved (or said they did not, meaning
    the release did not change those sources), `docker compose … exec bridge ffmpeg -version`
    shows the new pin, and `kira-acceptance` reports `PASS bridge image was built from the sources
@@ -1027,6 +1056,14 @@ substituting a different one.
   before and after so the change is visible rather than assumed, restarts the stack, and
   refuses to touch the containers if the build fails. The cost is one manual step, and the
   refresh procedure already had one.
+- **2026-11-27 — `kira update` checks the containers, not just the exit status.**
+  `docker compose up -d` returns 0 once it has done what it decided was necessary; a container
+  it judges up to date, or one it failed to recreate, keeps running the previous image while the
+  tag has already moved to the new one, and the update would still print “stack restarted”. So
+  each container's image ID is compared with the image now carrying the tag, and a mismatch
+  stops the update with the `--force-recreate` line that fixes it. A container holding the right
+  image but not in state `running` is a warning, not a failure: `kira update` replaces images,
+  it is not a health check — that is what the acceptance script and the healthcheck are for.
 - **2026-11-27 — `kira update` verifies the stamp it just wrote before restarting.** Compose
   applying `build.labels` to image metadata is the one step neither this repo's tests nor
   acceptance can exercise without a container tool, and its failure mode is quiet: a perfectly
