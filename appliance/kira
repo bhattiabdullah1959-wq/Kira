@@ -186,11 +186,14 @@ models() {
   log "verify with: docker exec kira-ollama ollama ps   (CONTEXT must read 65536)"
 }
 
-# Image IDs of the stack's containers, before and after a rebuild. `compose build`
-# moves them only when a build context or its Dockerfile changed, so equal IDs are
-# the honest answer "nothing to rebuild" rather than a failure to notice.
-built_ids() {
-  docker compose -f "$COMPOSE_FILE" images -q 2>/dev/null | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ *$//' || true
+# The image ID a tag points at, before and after a rebuild. Deliberately the tag and
+# not the container: `compose images` reports what created containers run, and that
+# cannot change until `compose up`, so a before/after of container images always
+# matched and hid every rebuild. Per service on purpose: one sorted list across the
+# stack showed that something moved, never which one — and a build that moved only one
+# tag is exactly the state a half-failed update leaves behind.
+service_image_id() { # service_image_id IMAGE
+  docker image inspect -f '{{.Id}}' "$1" 2>/dev/null | sed 's/^sha256://' | cut -c1-12 || true
 }
 
 # The stamp is only worth anything if it is really in the image. This reads it back
@@ -240,7 +243,8 @@ verify_running() { # verify_running SERVICE CONTAINER IMAGE
 update() {
   [ -s "$CONF/.env" ] || die "$CONF/.env is missing; run: kira prepare"
   command -v docker >/dev/null 2>&1 || die "docker is not installed"
-  local compose=(docker compose -f "$COMPOSE_FILE") before after
+  local compose=(docker compose -f "$COMPOSE_FILE")
+  local bridge_before panel_before bridge_after panel_after
 
   # Stamp the images with a hash of the sources they are built from — the
   # Dockerfiles included, so a base bump counts — which compose carries in as
@@ -250,18 +254,24 @@ update() {
   KIRA_PANEL_SOURCES="$(sh "$KIRA/kira-core/stamp.sh")"  || die "could not hash the panel sources"
   export KIRA_BRIDGE_SOURCES KIRA_PANEL_SOURCES
 
-  before="$(built_ids)"
+  bridge_before="$(service_image_id kira-ai-bridge)"
+  panel_before="$(service_image_id kira-ai-kira-core)"
+
   log "rebuilding bridge and kira-core from the sources in this release"
   log "sources: bridge ${KIRA_BRIDGE_SOURCES:0:8}…, panel ${KIRA_PANEL_SOURCES:0:8}…"
   "${compose[@]}" build || die "build failed — the running containers were left untouched; any image that did build is already tagged"
-  after="$(built_ids)"
 
-  if [ -z "$before" ]; then
-    log "built ${after:-the images}; no containers were running yet"
-  elif [ "$before" = "$after" ]; then
-    log "image IDs unchanged: the sources match what is already built"
-  else
-    log "images rebuilt: ${before} -> ${after}"
+  bridge_after="$(service_image_id kira-ai-bridge)"
+  panel_after="$(service_image_id kira-ai-kira-core)"
+
+  # One line per service, so a build that moved only one tag is visible instead of
+  # averaged away. "none" means the tag did not exist before the build.
+  log "bridge:    ${bridge_before:-none} -> ${bridge_after:-none}"
+  log "kira-core: ${panel_before:-none} -> ${panel_after:-none}"
+  if [ -z "$bridge_before$panel_before" ]; then
+    log "neither tag existed before the build: this is a first build"
+  elif [ "$bridge_before" = "$bridge_after" ] && [ "$panel_before" = "$panel_after" ]; then
+    log "neither image changed: the sources match what is already built"
   fi
 
   # Before anything switches over: the build.labels hand-off is the one link here

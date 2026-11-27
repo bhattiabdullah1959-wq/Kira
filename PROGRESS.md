@@ -36,7 +36,7 @@ else is listed under "Not verified" and never described as working.
 | Bridge base image | `bridge/Dockerfile` builds on `python:3.12-slim@sha256:191083cd…1b4b` (a real image index, not a tag: Python 3.12.16), so the OS layer is fixed too | digest resolved at the registry, HTTP 200 with a 404 control (stage 10), below |
 | Bridge apt layer | `bridge/apt-pins.txt` pins ffmpeg and its 204 dependencies at exact `=` versions, installed from `snapshot.debian.org` at `20261123T000000Z` | apt resolved the closure against that snapshot and the base image's own dpkg status; every pin checked against the index, and a wrong pin refused (stage 11), below |
 | Refresh path | `kira update` rebuilds the two images built from source (bridge, kira-core), reports the before/after image IDs and restarts the stack; `kira.service` deliberately never builds | 8 cases against a stub `docker` (stage 12), below |
-| Refresh visibility | `kira update` hashes each image's build inputs — the Dockerfile, and with it the base reference — into the `kira.sources` image label, then reads the label back off each image it built and **refuses to restart the stack** if it is missing or does not match, and after the restart **compares each container's image ID with the image it just built** rather than trusting `compose up`'s exit status; `kira-acceptance` compares the same label with the sources this release ships for the bridge **and** the panel, so a forgotten `kira update` shows up as WARN (never a failure) | stub runs: 5 cases (stage 15) + 4 cases (stage 16), below |
+| Refresh visibility | `kira update` hashes each image's build inputs — the Dockerfile, and with it the base reference — into the `kira.sources` image label, then reads the label back off each image it built and **refuses to restart the stack** if it is missing or does not match, and after the restart **compares each container's image ID with the image it just built** rather than trusting `compose up`'s exit status, printing each service's tag ID before and after the build so a one-tag move is visible; `kira-acceptance` compares the same label with the sources this release ships for the bridge **and** the panel, so a forgotten `kira update` shows up as WARN (never a failure) | stub runs: 5 cases (stage 15) + 4 cases (stage 16), below |
 
 Stage-2 evidence (`install-ha-box.sh`, HA API stubbed to answer "API running"):
 
@@ -849,6 +849,34 @@ Stage-17 review, fresh eyes (2026-11-27):
    old message only claimed the *containers* were untouched, which was true but read as “nothing
    changed”. The full picture per exit is now in “What a failed `kira update` leaves behind”.
 
+Stage-18 evidence (per-service image IDs, 2026-11-27, this dev container — stub `docker`
+answering `image inspect` from files, so no real build here):
+
+Two things were wrong with the old before/after line. It printed one sorted list for the whole
+stack, so it could say that something moved but never which tag; and it was built from
+`compose images`, which reports what the *created containers* run — those cannot change until
+`compose up`, so a successful rebuild still printed “image IDs unchanged”. The update now reads
+the ID each tag points at, once before and once after the build, and prints one line per
+service:
+
+```
+A. both tags moved       bridge:    aaaaaaaaaaaa -> 111111111111
+                         kira-core: cccccccccccc -> 222222222222
+B. only one tag moved    bridge:    aaaaaaaaaaaa -> 111111111111
+                         kira-core: cccccccccccc -> cccccccccccc
+C. neither moved         bridge:    aaaaaaaaaaaa -> aaaaaaaaaaaa
+                         kira-core: cccccccccccc -> cccccccccccc
+                         kira: neither image changed: the sources match what is already built
+D. first build           bridge:    none -> 111111111111
+                         kira-core: none -> 222222222222
+                         kira: neither tag existed before the build: this is a first build
+```
+
+B is the case the old line could not show and the state a half-failed update leaves behind —
+see “What a failed `kira update` leaves behind”. The “images rebuilt: …” line that earlier
+stages' evidence quotes is gone; it compared container images, which is why it always reported
+no change.
+
 ## Next (in order)
 
 1. **Build the image** on a machine with rootful podman and ~15 GB free (not this dev
@@ -1033,6 +1061,45 @@ verify, because a wrong stamp is worth refusing. What it cannot do is un-move a 
 failure after the build leaves the *tags* on the new images and only the *containers* on the old
 ones. That asymmetry is why the messages say what the next start will use instead of claiming
 nothing changed.
+
+## On-box checklist — the checks that have only run against stubs
+
+Stages 15–18 exist because the machine that wrote them has no Docker. These commands settle it
+on the appliance; run them after a `bootc upgrade` and keep the output — the hashes and IDs are
+the evidence, not the exit codes.
+
+```bash
+C="-f /usr/share/kira/compose/ai-box/docker-compose.yml"
+
+# 1. does compose apply build.labels at all? the one link nothing here could test
+docker image inspect -f '{{index .Config.Labels "kira.sources"}}' kira-ai-bridge kira-ai-kira-core
+#    want two 64-char hashes. "<no value>" or "none" means the label did not land.
+
+# 2. are they this release's hashes?
+sh /usr/share/kira/bridge/stamp.sh; sh /usr/share/kira/kira-core/stamp.sh
+#    want the same two values — this pair is exactly what kira-acceptance compares.
+
+# 3. do the containers run what the tags point at?  (what verify_running compares)
+docker image inspect -f '{{.Id}}' kira-ai-bridge kira-ai-kira-core
+docker inspect -f '{{.Name}} {{.Image}} {{.State.Status}}' kira-bridge kira-core
+#    want each container's .Image equal to the matching tag's .Id, state "running".
+
+# 4. a normal update, watching the per-service lines
+kira update
+#    want "bridge:    <old> -> <new>" and "kira-core: <old> -> <new>" (note which one moved),
+#    "image stamped …" twice, then "runs the image just built …" twice.
+
+# 5. the unstamped path, end to end and reversible: same sources, no label
+KIRA_BRIDGE_SOURCES=none docker compose $C build bridge
+docker compose $C up -d bridge
+kira-acceptance     # want: WARN bridge: … carries no source stamp — run: kira update
+kira update         # recomputes the real stamp, rebuilds, restarts
+kira-acceptance     # want: PASS bridge image was built from the sources this release ships
+
+# 6. not inducible safely: a container left on the old image. That needs a build that moves
+#    the tag without recreating the container, so the first two checks stay the only
+#    evidence for that branch until it happens by accident.
+```
 
 ## Decisions
 
