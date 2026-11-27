@@ -36,7 +36,7 @@ else is listed under "Not verified" and never described as working.
 | Bridge base image | `bridge/Dockerfile` builds on `python:3.12-slim@sha256:191083cd…1b4b` (a real image index, not a tag: Python 3.12.16), so the OS layer is fixed too | digest resolved at the registry, HTTP 200 with a 404 control (stage 10), below |
 | Bridge apt layer | `bridge/apt-pins.txt` pins ffmpeg and its 204 dependencies at exact `=` versions, installed from `snapshot.debian.org` at `20261123T000000Z` | apt resolved the closure against that snapshot and the base image's own dpkg status; every pin checked against the index, and a wrong pin refused (stage 11), below |
 | Refresh path | `kira update` rebuilds the two images built from source (bridge, kira-core), reports the before/after image IDs and restarts the stack; `kira.service` deliberately never builds | 8 cases against a stub `docker` (stage 12), below |
-| Refresh visibility | `kira update` hashes each image's build inputs — the Dockerfile, and with it the base reference — into the `kira.sources` image label; `kira-acceptance` compares that with the sources this release ships, for the bridge **and** the panel, so a forgotten `kira update` shows up as WARN (never a failure) | stub runs: 5 cases (stage 15), below |
+| Refresh visibility | `kira update` hashes each image's build inputs — the Dockerfile, and with it the base reference — into the `kira.sources` image label, then reads the label back off each image it built and **refuses to restart the stack** if it is missing or does not match; `kira-acceptance` compares the same label with the sources this release ships for the bridge **and** the panel, so a forgotten `kira update` shows up as WARN (never a failure) | stub runs: 5 cases (stage 15) + 4 cases (stage 16), below |
 
 Stage-2 evidence (`install-ha-box.sh`, HA API stubbed to answer "API running"):
 
@@ -759,6 +759,30 @@ Both Dockerfiles lost their in-image stamp steps (`RUN sh ./stamp.sh > …` in t
 the panel's `COPY --from=build` of the stamp), and `stamp.sh` is now used only from the tree:
 by `kira update` and by acceptance.
 
+Stage-16 evidence (the stamp is verified, not assumed, 2026-11-27, this dev container — stub
+`docker`, so no real build and no real label here either):
+
+The one link nobody could test from inside this repo is compose turning `build.labels` into
+image metadata. Rather than trust it, `kira update` now reads the label back off each image the
+build just produced and stops before `compose up` if it is missing or wrong — the old
+containers keep running, exactly as on a failed build. The two source-built images also got
+explicit `image:` names (`ai-box-bridge`, `ai-box-kira-core`) so the read-back targets a known
+reference instead of a guessed `<project>-<service>`; those are the names compose was already
+deriving, so nothing visible changes.
+
+```
+A. both labels correct        stamped 55b5e817… / stamped f332a647…  -> up -d ran, exit=0
+B. bridge label missing       “carries no kira.sources label — compose did not apply
+                               build.labels (inspect: docker image inspect ai-box-bridge)”
+                                                                   -> up -d NOT run, exit=1
+C. panel label from another   “is stamped 11111111… but this release's sources hash to
+   build                       f332a647…”                          -> up -d NOT run, exit=1
+D. label is the placeholder   treated as missing, same message as B -> up -d NOT run, exit=1
+```
+
+So the untested hand-off is no longer a silent hazard: if compose ignores the label, the update
+fails loudly with the image named, and the box keeps the build it was already running.
+
 ## Next (in order)
 
 1. **Build the image** on a machine with rootful podman and ~15 GB free (not this dev
@@ -798,12 +822,13 @@ by `kira update` and by acceptance.
   version off; and the build now depends on snapshot.debian.org staying reachable — if the
   archive goes away the build fails rather than silently floating, which is the intended
   trade.
-- **The staleness check has only run under stubs, and no real build has ever written the
-  label it reads.** The gap this stage was about — a release that moves only the Dockerfile or
-  the base reference — is closed in the code (both now change the stamp), but nothing here
-  proves `docker compose build` applies `build.labels` or that `docker image inspect` returns
-  the label: there is no container tool in this dev container. The five cases above run
-  against a stub that answers `docker inspect` and `docker image inspect` from files.
+- **No real build has ever written the label that the checks read.** Nothing here proves
+  `docker compose build` applies `build.labels` or that `docker image inspect` returns it —
+  there is no container tool in this dev container, and every run above honours a stub that
+  answers `docker inspect` / `docker image inspect` from files. What changed in stage 16 is the
+  consequence of being wrong: `kira update` now reads the label back and refuses to restart the
+  stack on a missing or mismatched one, so the first real update on the box either confirms the
+  hand-off or says so loudly instead of leaving a silently unstamped image running.
 - **`kira update` has only been exercised against a stub `docker`.** The control flow is
   tested (build → restart, unchanged IDs reported, a failed build leaves the containers
   alone), but the real thing on a box is not: that `docker compose build` rebuilds both images
@@ -876,7 +901,8 @@ automatically — see "What the box runs until then".
    and `/var/lib/docker` survives the upgrade, so without this the box keeps the bridge built
    from the *previous* sources. One command: `kira update`. It rebuilds both source-built
    images (bridge and kira-core), prints the image IDs before and after so the change is
-   visible, and restarts the stack; a failed build leaves the running containers alone.
+   visible, reads the source stamp back off each image, and only then restarts the stack. A
+   failed build, or a stamp that did not land in the image, leaves the running containers alone.
 9. **Confirm on the box**: `kira update` reported the IDs moved (or said they did not, meaning
    the release did not change those sources), `docker compose … exec bridge ffmpeg -version`
    shows the new pin, and `kira-acceptance` reports `PASS bridge image was built from the sources
@@ -976,6 +1002,15 @@ substituting a different one.
   before and after so the change is visible rather than assumed, restarts the stack, and
   refuses to touch the containers if the build fails. The cost is one manual step, and the
   refresh procedure already had one.
+- **2026-11-27 — `kira update` verifies the stamp it just wrote before restarting.** Compose
+  applying `build.labels` to image metadata is the one step neither this repo's tests nor
+  acceptance can exercise without a container tool, and its failure mode is quiet: a perfectly
+  good build whose images simply carry no stamp. So the label is read back off each image after
+  the build, compared with the value this run computed, and any miss — absent, `none`, or a
+  different hash — stops the update before `compose up`, leaving the previous containers
+  running. To read it back the two source-built images are named explicitly
+  (`ai-box-bridge`, `ai-box-kira-core`), which is the name compose derived anyway; guessing the
+  project name from the directory would have been one more assumption in the check.
 - **2026-11-27 — staleness is measured by hashing sources, and reported as a warning.** A
   forgotten `kira update` is otherwise invisible: the container keeps answering on old code.
   Timestamps cannot detect it — file mtimes inside a bootc image are build metadata, not source

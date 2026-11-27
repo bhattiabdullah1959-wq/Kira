@@ -193,6 +193,24 @@ built_ids() {
   docker compose -f "$COMPOSE_FILE" images -q 2>/dev/null | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ *$//' || true
 }
 
+# The stamp is only worth anything if it is really in the image. This reads it back
+# off each image the build just produced: no label means compose ignored
+# build.labels — so every future kira-acceptance run would report the box as
+# unstamped — and a different value means the image was built from something other
+# than this tree. Either way the update stops before the stack is restarted, the
+# same way a failed build does, and names the image to inspect.
+verify_stamp() { # verify_stamp SERVICE IMAGE EXPECTED
+  local service="$1" image="$2" expected="$3" got
+  got="$(docker image inspect -f '{{index .Config.Labels "kira.sources"}}' "$image" 2>/dev/null || true)"
+  case "$got" in "<no value>"|none) got="" ;; esac
+  if [ -z "$got" ]; then
+    die "$service: $image carries no kira.sources label — compose did not apply build.labels (inspect: docker image inspect $image); the running stack was left untouched"
+  fi
+  [ "$got" = "$expected" ] \
+    || die "$service: $image is stamped ${got:0:8}… but this release's sources hash to ${expected:0:8}…; the running stack was left untouched"
+  log "$service: image stamped ${expected:0:8}… (read back from $image)"
+}
+
 update() {
   [ -s "$CONF/.env" ] || die "$CONF/.env is missing; run: kira prepare"
   command -v docker >/dev/null 2>&1 || die "docker is not installed"
@@ -219,6 +237,11 @@ update() {
   else
     log "images rebuilt: ${before} -> ${after}"
   fi
+
+  # Before anything switches over: the build.labels hand-off is the one link here
+  # that cannot be checked from inside this repo, so check its result.
+  verify_stamp bridge    ai-box-bridge     "$KIRA_BRIDGE_SOURCES"
+  verify_stamp kira-core ai-box-kira-core  "$KIRA_PANEL_SOURCES"
 
   "${compose[@]}" up -d --remove-orphans || die "compose up failed"
   log "stack restarted from the rebuilt images"
