@@ -221,12 +221,12 @@ verify_stamp() { # verify_stamp SERVICE IMAGE EXPECTED
 verify_running() { # verify_running SERVICE CONTAINER IMAGE
   local service="$1" container="$2" image="$3" want got state want_s got_s
   want="$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)"
-  [ -n "$want" ] || die "$service: $image does not exist after the build, so nothing can be running it"
+  [ -n "$want" ] || die "$service: $image is not a known image after the build, so there is nothing to compare the container with"
   got="$(docker inspect -f '{{.Image}}' "$container" 2>/dev/null || true)"
-  [ -n "$got" ] || die "$service: $container was not started by compose up; check: docker compose -f $COMPOSE_FILE logs $service"
+  [ -n "$got" ] || die "$service: $container does not exist (or could not be inspected) after compose up returned 0; check: docker compose -f $COMPOSE_FILE logs $service"
   want_s="${want#sha256:}"; got_s="${got#sha256:}"
   [ "$got" = "$want" ] \
-    || die "$service: $container still runs ${got_s:0:12}… but the build produced ${want_s:0:12}… — compose up did not recreate it; fix: docker compose -f $COMPOSE_FILE up -d --force-recreate $service"
+    || die "$service: $container runs ${got_s:0:12}… but the build produced ${want_s:0:12}… — not the image this release built; if compose left it in place, replace it: docker compose -f $COMPOSE_FILE up -d --force-recreate $service"
   state="$(docker inspect -f '{{.State.Status}}' "$container" 2>/dev/null || true)"
   # The image is right, so this is no longer an image question: whether the process
   # stays up is kira-acceptance's job. Say it, do not fail on it.
@@ -253,7 +253,7 @@ update() {
   before="$(built_ids)"
   log "rebuilding bridge and kira-core from the sources in this release"
   log "sources: bridge ${KIRA_BRIDGE_SOURCES:0:8}…, panel ${KIRA_PANEL_SOURCES:0:8}…"
-  "${compose[@]}" build || die "build failed — the running containers were left untouched"
+  "${compose[@]}" build || die "build failed — the running containers were left untouched; any image that did build is already tagged"
   after="$(built_ids)"
 
   if [ -z "$before" ]; then

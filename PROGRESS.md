@@ -815,17 +815,39 @@ disagree:
 ```
 A. both recreated      bridge: kira-bridge runs the image just built (111111111111…)
                        kira-core: kira-core runs the image just built (222222222222…)   exit=0
-B. bridge left behind  bridge: kira-bridge still runs aaaaaaaaaaaa… but the build produced
-                       111111111111… — compose up did not recreate it; fix: docker compose
-                       -f …/docker-compose.yml up -d --force-recreate bridge            exit=1
-C. panel never started kira-core: kira-core was not started by compose up; check: docker
-                       compose -f …/docker-compose.yml logs kira-core                    exit=1
+B. bridge left behind  bridge: kira-bridge runs aaaaaaaaaaaa… but the build produced
+                       111111111111… — not the image this release built; if compose left it
+                       in place, replace it: docker compose -f …/docker-compose.yml up -d
+                       --force-recreate bridge                                          exit=1
+C. panel never started kira-core: kira-core does not exist (or could not be inspected)
+                       after compose up returned 0; check: docker compose -f
+                       …/docker-compose.yml logs kira-core                              exit=1
 D. new image, exited   bridge: kira-bridge has the image just built but its state is
                        'exited' — check: docker logs kira-bridge          WARN only,       exit=0
 ```
 
 D is deliberately not fatal: the image is the right one, so whether the process stays up is a
 health question, and `kira-acceptance` plus the healthcheck already answer it.
+
+Stage-17 review, fresh eyes (2026-11-27):
+
+1. **False failure: possible in principle, not for these images.** `verify_running` compares
+   `docker image inspect -f '{{.Id}}'` with the container's `.Image`. On the classic image store
+   both are the image ID, and these two images are built locally for this box on one platform,
+   so they must agree. The case where they legitimately differ is a multi-platform image on the
+   containerd image store: the tag resolves to an index digest while the container records the
+   platform manifest. That cannot happen for a locally built single-platform image — but it
+   would the moment anyone adds `buildx --platform` to these builds, so it is worth knowing
+   before doing that.
+2. **The messages named causes the check cannot see.** “compose up did not recreate it” and
+   “was not started by compose up” were inferences from one observation each (IDs differ; a
+   name does not resolve). They now state what was read and offer the remedy conditionally — a
+   container whose name does not resolve might also be an unreachable daemon, and an ID
+   mismatch might be a container recreated from something else.
+3. **The exits were undocumented, and one of them is worse than the code said.** A build failure
+   can leave one tag moved and the other not, because compose builds service by service; the
+   old message only claimed the *containers* were untouched, which was true but read as “nothing
+   changed”. The full picture per exit is now in “What a failed `kira update` leaves behind”.
 
 ## Next (in order)
 
@@ -989,6 +1011,28 @@ docker compose -f /usr/share/kira/compose/ai-box/docker-compose.yml exec bridge 
 | Date | Snapshot | ffmpeg | Pins | Why | Image built |
 | --- | --- | --- | --- | --- | --- |
 | 2026-11-27 | `20261123T000000Z` | `7:7.1.5-0+deb13u1` | 205, initial | first pinning; no CVE behind it | no — no container tool here |
+
+## What a failed `kira update` leaves behind
+
+`kira update` changes two things in that order — the image tags in `/var/lib/docker`, then the
+running containers — so a failure can stop between them. `kira.service` starts whatever the tags
+point at, which is why the second column matters as much as the third.
+
+| Stops at | Image tags | Running containers | What to do |
+|---|---|---|---|
+| `.env` missing, no docker, a stamp cannot be computed | unchanged | unchanged | fix the named problem, run it again |
+| `compose build` fails | **partly moved** — compose builds service by service, so one tag can already point at a new image while the other does not | unchanged, still the old ones | read the build error and run it again; the old stack keeps serving meanwhile. Do not reboot before it succeeds: a restart would start the mix |
+| a stamp is missing or wrong (`verify_stamp`) | **both moved** to the images just built | unchanged, still the old ones | this is the compose-ignores-`build.labels` case. Nothing is functionally broken — the images are the right ones, only unverifiable. Fix the label plumbing, run it again |
+| `compose up` fails | both moved | **unknown** — compose recreates service by service and an abort can leave old, new and stopped containers at once | `kira-acceptance` shows what is actually up; `docker compose -f … up -d` retries the start |
+| a container still runs the old image (`verify_running`) | both moved | live, but that container is on a **mix**: the others were already recreated | the command the update prints: `docker compose -f … up -d --force-recreate <service>` |
+| a container is absent (`verify_running`) | both moved | that container is **missing**, so the stack is degraded — no bridge means no assistant | `docker compose -f … up -d` |
+| success | both moved | both recreated, running the new images (or warned as not `running`) | — |
+
+The order is the design: the update refuses to start a stack on an image whose stamp it cannot
+verify, because a wrong stamp is worth refusing. What it cannot do is un-move a tag — so any
+failure after the build leaves the *tags* on the new images and only the *containers* on the old
+ones. That asymmetry is why the messages say what the next start will use instead of claiming
+nothing changed.
 
 ## Decisions
 
