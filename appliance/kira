@@ -194,20 +194,22 @@ built_ids() {
 }
 
 # The stamp is only worth anything if it is really in the image. This reads it back
-# off each image the build just produced: no label means compose ignored
-# build.labels — so every future kira-acceptance run would report the box as
-# unstamped — and a different value means the image was built from something other
-# than this tree. Either way the update stops before the stack is restarted, the
-# same way a failed build does, and names the image to inspect.
+# off each image the build just produced: no label (empty, "none" or "<no value>") or
+# a different value — the image came from something other than this tree — and the
+# update stops before the stack is restarted. It does not prove compose applied
+# build.labels, which is the point: that is the one link this repo cannot test.
+#
+# The image reference is `<project>-<service>`, with the project name pinned as
+# `name: kira-ai` at the top of the compose file — so it does not depend on where the
+# tree happens to live. Deliberately no `image:` key on these services: adding one
+# would put `compose up` under pull_policy for a local-only image, and this unit is
+# built on starting local images without touching the network.
 verify_stamp() { # verify_stamp SERVICE IMAGE EXPECTED
   local service="$1" image="$2" expected="$3" got
   got="$(docker image inspect -f '{{index .Config.Labels "kira.sources"}}' "$image" 2>/dev/null || true)"
-  case "$got" in "<no value>"|none) got="" ;; esac
-  if [ -z "$got" ]; then
-    die "$service: $image carries no kira.sources label — compose did not apply build.labels (inspect: docker image inspect $image); the running stack was left untouched"
+  if [ "$got" != "$expected" ]; then
+    die "$service: $image is stamped '${got:-nothing}', where this release's sources hash to ${expected:0:8}… — the image does not match the tree that was built (inspect: docker image inspect $image); the running containers were not replaced, and the next start of the stack will use the image now tagged"
   fi
-  [ "$got" = "$expected" ] \
-    || die "$service: $image is stamped ${got:0:8}… but this release's sources hash to ${expected:0:8}…; the running stack was left untouched"
   log "$service: image stamped ${expected:0:8}… (read back from $image)"
 }
 
@@ -240,8 +242,8 @@ update() {
 
   # Before anything switches over: the build.labels hand-off is the one link here
   # that cannot be checked from inside this repo, so check its result.
-  verify_stamp bridge    ai-box-bridge     "$KIRA_BRIDGE_SOURCES"
-  verify_stamp kira-core ai-box-kira-core  "$KIRA_PANEL_SOURCES"
+  verify_stamp bridge    kira-ai-bridge     "$KIRA_BRIDGE_SOURCES"
+  verify_stamp kira-core kira-ai-kira-core  "$KIRA_PANEL_SOURCES"
 
   "${compose[@]}" up -d --remove-orphans || die "compose up failed"
   log "stack restarted from the rebuilt images"

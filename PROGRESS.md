@@ -765,23 +765,44 @@ Stage-16 evidence (the stamp is verified, not assumed, 2026-11-27, this dev cont
 The one link nobody could test from inside this repo is compose turning `build.labels` into
 image metadata. Rather than trust it, `kira update` now reads the label back off each image the
 build just produced and stops before `compose up` if it is missing or wrong — the old
-containers keep running, exactly as on a failed build. The two source-built images also got
-explicit `image:` names (`ai-box-bridge`, `ai-box-kira-core`) so the read-back targets a known
-reference instead of a guessed `<project>-<service>`; those are the names compose was already
-deriving, so nothing visible changes.
+containers keep running, exactly as on a failed build. The read-back addresses the images as
+`<project>-<service>`, which is `kira-ai-bridge` and `kira-ai-kira-core` because the compose
+file pins `name: kira-ai` at the top — so the reference does not depend on where the tree
+lives. (The first cut set explicit `image:` names instead; see the review below for why that
+was both wrong and a behaviour change.)
 
 ```
-A. both labels correct        stamped 55b5e817… / stamped f332a647…  -> up -d ran, exit=0
-B. bridge label missing       “carries no kira.sources label — compose did not apply
-                               build.labels (inspect: docker image inspect ai-box-bridge)”
-                                                                   -> up -d NOT run, exit=1
-C. panel label from another   “is stamped 11111111… but this release's sources hash to
-   build                       f332a647…”                          -> up -d NOT run, exit=1
-D. label is the placeholder   treated as missing, same message as B -> up -d NOT run, exit=1
+A. both labels correct     stamped 55b5e817… / stamped f332a647…    -> up -d ran,    exit=0
+B. bridge label missing    kira-ai-bridge is stamped '<no value>', where this release's
+                           sources hash to 55b5e817…                 -> up -d NOT run, exit=1
+C. panel label from another  kira-ai-kira-core is stamped '1111…', where this release's
+   build                     sources hash to f332a647…                -> up -d NOT run, exit=1
+D. label is 'none'         kira-ai-bridge is stamped 'none', …        -> up -d NOT run, exit=1
 ```
 
 So the untested hand-off is no longer a silent hazard: if compose ignores the label, the update
 fails loudly with the image named, and the box keeps the build it was already running.
+
+Stage-16 review, fresh eyes (2026-11-27):
+
+1. **The explicit `image:` names were wrong on two counts, and are gone.** The stage assumed the
+   image name comes from the project directory (`ai-box`); the compose file pins `name: kira-ai`
+   at the top, so the images were always `kira-ai-bridge` / `kira-ai-kira-core`. Setting
+   `image: ai-box-bridge` would have retagged both images under new names on the first real
+   update — and no stub here could have caught that, because a stub echoes whatever name it is
+   handed. Second, `image:` beside `build:` puts `compose up` under `pull_policy` (“Compose
+   attempts to pull the image first and then builds from source” when the policy is unset), on a
+   box whose premise is starting local images without the network. Removing the keys fixes both;
+   the pinned project name was already all the determinism the read-back needed.
+2. **`verify_stamp` lost its special cases.** Three branches collapsed into one comparison: an
+   empty, `none` or `<no value>` label can never equal a 64-character hash, so a single `!=`
+   plus a message that prints what it found says everything the three-branch version did.
+3. **The failure message was over-claiming.** “The running stack was left untouched” was true of
+   the containers but not of the box: `compose build` has already moved the `:latest` tag, so the
+   next start picks the new image up. The message now says that instead.
+4. **Kept after review:** verifying before `compose up` (a wrong stamp is worth refusing to
+   start on), and verifying even when the image IDs did not move (the label is the thing being
+   checked, not the ID).
 
 ## Next (in order)
 
@@ -822,6 +843,10 @@ fails loudly with the image named, and the box keeps the build it was already ru
   version off; and the build now depends on snapshot.debian.org staying reachable — if the
   archive goes away the build fails rather than silently floating, which is the intended
   trade.
+- **The read-back assumes compose v2 honours the top-level `name: kira-ai`.** That pin is what
+  makes the image `kira-ai-bridge`; a v1 `docker-compose` would ignore it, derive `ai-box-bridge`
+  from the directory, and `kira update` would stop with “stamped 'nothing'”. The appliance
+  installs docker-ce, whose compose is v2, so this is a guard rather than a live risk.
 - **No real build has ever written the label that the checks read.** Nothing here proves
   `docker compose build` applies `build.labels` or that `docker image inspect` returns it —
   there is no container tool in this dev container, and every run above honours a stub that
@@ -1008,9 +1033,10 @@ substituting a different one.
   good build whose images simply carry no stamp. So the label is read back off each image after
   the build, compared with the value this run computed, and any miss — absent, `none`, or a
   different hash — stops the update before `compose up`, leaving the previous containers
-  running. To read it back the two source-built images are named explicitly
-  (`ai-box-bridge`, `ai-box-kira-core`), which is the name compose derived anyway; guessing the
-  project name from the directory would have been one more assumption in the check.
+  running. The read-back targets `<project>-<service>`: the compose file pins `name: kira-ai`, so
+  the names are deterministic without also changing how `compose up` resolves an image. An
+  `image:` key was tried first and reverted (review note below) — it would have retagged both
+  images, and it hands `compose up` to `pull_policy` on a box built around local-only images.
 - **2026-11-27 — staleness is measured by hashing sources, and reported as a warning.** A
   forgotten `kira update` is otherwise invisible: the container keeps answering on old code.
   Timestamps cannot detect it — file mtimes inside a bootc image are build metadata, not source

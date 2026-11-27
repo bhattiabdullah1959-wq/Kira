@@ -106,11 +106,6 @@ services:
       # acceptance reports as unstamped rather than as current.
       labels:
         kira.sources: ${KIRA_BRIDGE_SOURCES:-none}
-    # Named explicitly rather than left to `<project>-<service>`, so `kira update`
-    # can read the stamp back off the image it just built instead of guessing the
-    # project name. This is the name compose was already deriving (the project
-    # directory is ai-box), so nothing else changes.
-    image: ai-box-bridge
     container_name: kira-bridge
     depends_on:
       hermes:
@@ -312,7 +307,6 @@ services:
       context: ../../kira-core
       labels:
         kira.sources: ${KIRA_PANEL_SOURCES:-none}
-    image: ai-box-kira-core
     container_name: kira-core
     depends_on:
       - bridge
