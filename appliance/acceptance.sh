@@ -4,24 +4,28 @@
 # These are the acceptance criteria from docs/appliance-decision.md, run inside
 # the booted image:
 #
-#   kira-acceptance          boot, preparation, units, GPU, media, stack, panel,
-#                            Home Assistant, image
+#   kira-acceptance          boot, preparation, units, GPU, media, stack, bridge
+#                            freshness, Home Assistant, image
 #   kira-acceptance --ask    also send one question through the bridge (needs a
 #                            pulled model, and takes as long as a cold answer)
 #
-# Read-only apart from that one optional request. Every check prints PASS, FAIL
-# or SKIP; SKIP means "cannot check on this box" (no GPU in a VM, no media disk
-# attached), FAIL means something is actually wrong. Exits 1 if anything failed.
+# Read-only apart from that one optional request. Every check prints PASS, FAIL,
+# SKIP or WARN: SKIP means "cannot check on this box" (no GPU in a VM, no media
+# disk attached), FAIL means something is actually wrong, and WARN means
+# something needs a hand without being a failure — today that is a bridge older
+# than the sources this release ships, i.e. a forgotten `kira update`. Exits 1
+# only when a check failed.
 set -uo pipefail
 
 CONF=/etc/kira
 STATE=/var/lib/kira
 COMPOSE=/usr/share/kira/compose/ai-box/docker-compose.yml
 
-pass=0 fail=0 skip=0
+pass=0 fail=0 skip=0 warned=0
 ok()      { printf '  PASS  %s\n' "$*"; pass=$((pass + 1)); }
 bad()     { printf '  FAIL  %s\n' "$*"; fail=$((fail + 1)); }
 todo()    { printf '  SKIP  %s\n' "$*"; skip=$((skip + 1)); }
+warn()    { printf '  WARN  %s\n' "$*"; warned=$((warned + 1)); }
 section() { printf '\n== %s\n' "$*"; }
 
 # Parse one value out of /etc/kira/.env. Deliberately not sourced: .env is a
@@ -35,7 +39,9 @@ ask=0
 for arg in "$@"; do
   case "$arg" in
     --ask) ask=1 ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    # Print the header comment and nothing else: from line 2 to the first line of
+    # code. A fixed line range here went stale the last time the header grew.
+    -h|--help) awk 'NR > 1 && /^set /{exit} NR > 1{print}' "$0"; exit 0 ;;
     *) printf 'unknown option: %s\n' "$arg" >&2; exit 2 ;;
   esac
 done
@@ -142,6 +148,34 @@ else
   todo "stack checks need $media — kira.service refuses to start without it"
 fi
 
+# ---------------------------------------------------------- release freshness
+# kira.service starts whatever images are already in /var/lib/docker and never
+# builds, so a box that was upgraded but not refreshed keeps running the previous
+# bridge, and nothing in that container says so. Compare the sources baked into
+# the running container against the ones this release ships: same hash, same
+# build (bridge/stamp.sh hashes apt-pins.txt, requirements.lock and kira_bridge/).
+#
+# A WARN, not a FAIL: a stale bridge still answers questions. It is just not the
+# bridge this image carries, and it is not getting this release's fixes.
+section "release freshness"
+src=/usr/share/kira/bridge
+if command -v docker >/dev/null 2>&1 \
+   && [ "$(docker inspect -f '{{.State.Status}}' kira-bridge 2>/dev/null)" = running ]; then
+  shipped="$(sh "$src/stamp.sh" 2>/dev/null || true)"
+  running="$(docker exec kira-bridge sh /app/stamp.sh 2>/dev/null || true)"
+  if [ -z "$running" ]; then
+    warn "the running bridge has no source stamp — built before this release, so run: kira update"
+  elif [ -z "$shipped" ]; then
+    warn "could not hash the shipped sources at $src, comparison skipped"
+  elif [ "$running" = "$shipped" ]; then
+    ok "bridge runs the sources this release ships (${shipped:0:8}…)"
+  else
+    warn "bridge image predates the shipped sources (running ${running:0:8}…, release ${shipped:0:8}…) — run: kira update"
+  fi
+else
+  todo "bridge container is not running, so its sources cannot be compared"
+fi
+
 # --------------------------------------------------------------- loopback API
 section "endpoints"
 bridge_port="$(env_val BRIDGE_PORT)"; bridge_port="${bridge_port:-8787}"
@@ -217,7 +251,7 @@ fi
 
 # ------------------------------------------------------------------- summary
 section "summary"
-printf '  %d passed, %d failed, %d skipped\n' "$pass" "$fail" "$skip"
+printf '  %d passed, %d failed, %d skipped, %d warned\n' "$pass" "$fail" "$skip" "$warned"
 if [ "$fail" -gt 0 ]; then
   printf '  RESULT: FAIL\n' >&2
   exit 1

@@ -32,7 +32,11 @@ WORKDIR /app
 #   pip-compile --generate-hashes --output-file=requirements.lock requirements.txt
 #   pip-compile --generate-hashes --output-file=requirements-dev.lock requirements-dev.txt
 COPY requirements.lock ./
-COPY apt-pins.txt /tmp/apt-pins.txt
+# Both files stay in the image: apt-pins.txt so the build's pins are readable from
+# inside the container, and stamp.sh so kira-acceptance can ask the running
+# container which sources it was built from (see the comment on that file).
+COPY apt-pins.txt ./
+COPY stamp.sh ./stamp.sh
 # ffprobe validates imported audio; yt-dlp (YouTube search metadata for the music
 # router and the read-only YouTube skill) is a Python dependency and is in the lock.
 # Neither downloads audio.
@@ -70,8 +74,7 @@ RUN printf '%s\n' \
       > /etc/apt/sources.list.d/debian.sources \
     && apt-get -o Acquire::Check-Valid-Until=false update \
     && apt-get install -y --no-install-recommends \
-         $(grep -v '^#' /tmp/apt-pins.txt | tr '\n' ' ') \
-    && rm -f /tmp/apt-pins.txt \
+         $(grep -v '^#' apt-pins.txt | tr '\n' ' ') \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir --require-hashes -r requirements.lock
 

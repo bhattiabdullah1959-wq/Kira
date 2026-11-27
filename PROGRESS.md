@@ -36,6 +36,7 @@ else is listed under "Not verified" and never described as working.
 | Bridge base image | `bridge/Dockerfile` builds on `python:3.12-slim@sha256:191083cd…1b4b` (a real image index, not a tag: Python 3.12.16), so the OS layer is fixed too | digest resolved at the registry, HTTP 200 with a 404 control (stage 10), below |
 | Bridge apt layer | `bridge/apt-pins.txt` pins ffmpeg and its 204 dependencies at exact `=` versions, installed from `snapshot.debian.org` at `20261123T000000Z` | apt resolved the closure against that snapshot and the base image's own dpkg status; every pin checked against the index, and a wrong pin refused (stage 11), below |
 | Refresh path | `kira update` rebuilds the two images built from source (bridge, kira-core), reports the before/after image IDs and restarts the stack; `kira.service` deliberately never builds | 8 cases against a stub `docker` (stage 12), below |
+| Refresh visibility | `kira-acceptance` hashes the bridge sources inside the running container and compares them with the ones this release ships, so a forgotten `kira update` shows up as WARN (never as a failure) | stub runs: PASS, WARN, WARN-without-stamp, FAIL control (stage 13), below |
 
 Stage-2 evidence (`install-ha-box.sh`, HA API stubbed to answer "API running"):
 
@@ -605,6 +606,47 @@ H. no argument                        exit=1  same usage
 `bash -n` on both scripts and `make -C appliance check` stay green. Not proven: a real
 `docker compose build`, and that compose recreates both containers from the new image IDs.
 
+Stage-13 evidence (staleness check, 2026-11-27, this dev container: no container tool, so
+`kira-acceptance` ran with stub `systemctl`/`docker`/`curl`/`bootc`/`mountpoint` against a temp
+tree; `bridge/stamp.sh` itself was exercised for real):
+
+The stamp is content, not time. Same sources in three layouts, then one changed input each:
+
+```
+repo bridge/                      b5b14fd45ffdda1a3adeff495970e72858132240b704724662d0502ce9a8d44b
+/usr/share/kira/bridge (release)  b5b14fd4…a8d44b   identical
+/app in the image (only what it copies)  b5b14fd4…a8d44b   identical
+edited kira_bridge/app.py         5a0722984b4270c3…  changed
+edited apt-pins.txt               5508083fdf94ec84…  changed
+edited requirements.lock          0ac88a0b0e5c9ec9…  changed
+added pyproject.toml (not shipped)  b5b14fd4…a8d44b   unchanged, by design
+```
+
+Then the section itself, four runs:
+
+```
+A. container built from these sources
+   PASS  bridge runs the sources this release ships (b5b14fd4…)
+   27 passed, 0 failed, 2 skipped, 0 warned      RESULT: pass    exit=0
+
+B. container built from an older release
+   WARN  bridge image predates the shipped sources (running 00000000…, release b5b14fd4…) — run: kira update
+   26 passed, 0 failed, 2 skipped, 1 warned      RESULT: pass    exit=0   <- warning, not failure
+
+C. container predates the stamp itself (docker exec fails)
+   WARN  the running bridge has no source stamp — built before this release, so run: kira update
+   26 passed, 0 failed, 2 skipped, 1 warned      RESULT: pass    exit=0
+
+D. control: bridge container absent
+   FAIL  kira-bridge is exited
+   25 passed, 1 failed, 3 skipped, 0 warned      RESULT: FAIL    exit=1
+```
+
+Case C is what a box upgraded from an earlier release hits: the stamp is not in the old image
+at all, and its absence is the evidence. Case D is the control showing a warning cannot mask a
+real failure. `kira-acceptance -h` also stopped using a fixed line range — it now prints the
+header comment up to the first line of code.
+
 ## Next (in order)
 
 1. **Build the image** on a machine with rootful podman and ~15 GB free (not this dev
@@ -644,6 +686,12 @@ H. no argument                        exit=1  same usage
   version off; and the build now depends on snapshot.debian.org staying reachable — if the
   archive goes away the build fails rather than silently floating, which is the intended
   trade.
+- **The staleness check has only run under stubs, and only covers the bridge.**
+  `kira-acceptance`'s freshness section was exercised with a stub `docker` (PASS, WARN,
+  WARN-without-stamp, and a FAIL control), never against a live container, so the real
+  `docker exec kira-bridge sh /app/stamp.sh` path is unverified. It also watches the bridge
+  only: the panel (`kira-core`) is rebuilt by the same `kira update` but carries no stamp, so a
+  stale panel still goes unreported.
 - **`kira update` has only been exercised against a stub `docker`.** The control flow is
   tested (build → restart, unchanged IDs reported, a failed build leaves the containers
   alone), but the real thing on a box is not: that `docker compose build` rebuilds both images
@@ -719,7 +767,8 @@ automatically — see "What the box runs until then".
    visible, and restarts the stack; a failed build leaves the running containers alone.
 9. **Confirm on the box**: `kira update` reported the IDs moved (or said they did not, meaning
    the release did not change those sources), `docker compose … exec bridge ffmpeg -version`
-   shows the new pin, and `kira-acceptance` passes.
+   shows the new pin, and `kira-acceptance` reports `PASS bridge runs the sources this release
+   ships` — the same check prints WARN, without failing, if the container is still the old one.
 
 ### What the box runs until then
 
@@ -814,6 +863,17 @@ substituting a different one.
   before and after so the change is visible rather than assumed, restarts the stack, and
   refuses to touch the containers if the build fails. The cost is one manual step, and the
   refresh procedure already had one.
+- **2026-11-27 — staleness is measured by hashing sources, and reported as a warning.** A
+  forgotten `kira update` is otherwise invisible: the container keeps answering on old code.
+  Timestamps cannot detect it — file mtimes inside a bootc image are build metadata, not source
+  dates — so `bridge/stamp.sh` hashes `apt-pins.txt`, `requirements.lock` and `kira_bridge/`
+  (the files that decide what the bridge runs), the image bakes that hash, and acceptance
+  compares it with the release tree. A mismatch, or an image with no stamp at all, prints WARN
+  and leaves the exit status alone: a stale bridge still answers, and an acceptance script that
+  fails on a hand-fixable condition is one people learn to skim. The Dockerfile and the base
+  digest are outside the hash (they are not in the image to hash), so a release that moves only
+  the base digest is not flagged — the refresh policy moves digest and pins together, which
+  keeps that gap small.
 - **2026-11-27 — scratch files are per run, `mktemp` plus an `EXIT` trap.** A fixed
   `/tmp/kira-hc-body` let two concurrent `scripts/healthcheck.sh` runs share one response
   body, so a row could read another run's answer (a healthy bridge reported DOWN, and the
