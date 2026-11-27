@@ -287,6 +287,37 @@ want_rc 0; want_n "acceptance FAIL lines" '^FAIL' 0; want "2 warned"
 want "predates the shipped sources"; want "while kira-ai-kira-core is"
 
 # ==========================================================================
+# The stubs themselves: a guard that nothing runs is only a comment
+# ==========================================================================
+# Each stub must refuse a call it does not model, with exit 2. The scenarios above
+# only ever make modelled calls, so without this a stub could quietly go back to
+# answering everything — which is exactly how curl came to return 200 to a URL
+# with a typo in it. What stops a stub from being over-strict is the rest of the
+# suite: those runs need the modelled answers, so a stub that fails everything
+# fails them.
+#
+# envsubst is not here: it is a filter, every input is valid, and it has no
+# "does not model" to refuse.
+guard() { # guard STUB ARGS...
+  local stub="$1"; shift
+  scenarios=$((scenarios + 1))
+  reported=0
+  name="guard: $stub refuses '$*'"
+  out=$("$here/bin/$stub" "$@" 2>&1); rc=$?
+  [ "$rc" = 2 ] || bad "exit $rc, wanted 2 (a stub that answers this makes the suite lie)"
+}
+
+guard docker ps
+guard docker compose logs kira-bridge
+guard docker image inspect -f '{{.RepoTags}}' kira-ai-bridge
+guard curl http://127.0.0.1:9999/
+guard curl -I "http://127.0.0.1:$bridge_port/healthz"
+guard systemctl is-enabled nginx.service
+guard bootc status --verbose
+guard mountpoint -q /mnt/elsewhere
+guard nvidia-smi --query-gpu=name
+
+# ==========================================================================
 if [ "$fails" -eq 0 ]; then
   printf 'test: ok — %s runs against the stub engine, no verdict disagreed\n' "$scenarios"
   exit 0
