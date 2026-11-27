@@ -325,24 +325,24 @@ bad() { results+=("fail"$'\t'"$*"); fails=$((fails + 1)); }
 json_escape() { printf '%s' "$1" | tr -d '\000-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 
 report() {
-  local item status message first=1
-  if [ "$verify_json" = 0 ]; then
-    for item in "${results[@]+"${results[@]}"}"; do
-      IFS=$'\t' read -r status message <<<"$item"
-      if [ "$status" = ok ]; then printf 'PASS  %s\n' "$message"; else printf 'FAIL  %s\n' "$message"; fi
-    done
-    return 0
+  local item status message flag word first=1 overall=true
+  if [ "$verify_json" = 1 ]; then
+    [ "$fails" -eq 0 ] || overall=false
+    printf '{\n  "ok": %s,\n  "checked": %d,\n  "failed": %d,\n  "checks": [' \
+      "$overall" "${#results[@]}" "$fails"
   fi
-  printf '{\n  "ok": %s,\n  "checked": %d,\n  "failed": %d,\n  "checks": [' \
-    "$([ "$fails" -eq 0 ] && printf true || printf false)" "${#results[@]}" "$fails"
   for item in "${results[@]+"${results[@]}"}"; do
     IFS=$'\t' read -r status message <<<"$item"
+    if [ "$status" = ok ]; then flag=true; word=PASS; else flag=false; word=FAIL; fi
+    if [ "$verify_json" = 0 ]; then
+      printf '%s  %s\n' "$word" "$message"
+      continue
+    fi
     [ "$first" = 1 ] || printf ','
     first=0
-    printf '\n    {"ok": %s, "message": "%s"}' \
-      "$([ "$status" = ok ] && printf true || printf false)" "$(json_escape "$message")"
+    printf '\n    {"ok": %s, "message": "%s"}' "$flag" "$(json_escape "$message")"
   done
-  printf '\n  ]\n}\n'
+  [ "$verify_json" = 0 ] || printf '\n  ]\n}\n'
 }
 
 # Progress lines belong on stderr in --json mode: stdout is the document.
@@ -409,7 +409,7 @@ verify_media() {
   puid="$(env_val PUID)"; puid="${puid:-1000}"
   pgid="$(env_val PGID)"; pgid="${pgid:-1000}"
 
-  IFS=$'\t' read -r status detail < <(release_mount "$media")
+  status="$(release_mount "$media")"
   if [ "$status" != ok ]; then
     # prepare creates these only when the disk is mounted, so there is nothing
     # further to learn: one finding, and the reason the stack will not start.
@@ -444,15 +444,14 @@ verify_media() {
 # own panel, Hermes and Home Assistant, not that those are reachable (that is the
 # acceptance report's job, and the house is not this box's to probe unattended).
 verify_secrets() {
-  local key status detail mode="" empty=""
+  local key status detail empty=""
   IFS=$'\t' read -r status detail < <(release_perms "$CONF/.env" 600)
   case "$status" in
-    ok)      ok "secrets: $CONF/.env is mode 600" ;;
-    missing) bad "secrets: $CONF/.env is missing — run: kira prepare" ;;
-    *)       mode="$detail"; bad "secrets: $CONF/.env mode is ${detail:-unknown}, expected 600" ;;
+    ok) ok "secrets: $CONF/.env is mode 600" ;;
+    *)  bad "secrets: $CONF/.env mode is ${detail:-unknown}, expected 600" ;;
   esac
   for key in KIRA_TOKEN KIRA_HERMES_KEY KIRA_RESEARCH_KEY SEARXNG_SECRET; do
-    IFS=$'\t' read -r status detail < <(release_secret "$key" "$(env_val "$key")")
+    status="$(release_secret "$(env_val "$key")")"
     [ "$status" = ok ] || empty="$empty $key"
   done
   if [ -z "$empty" ]; then

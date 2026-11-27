@@ -84,12 +84,11 @@ if [ -s "$CONF/.env" ]; then
   # `kira verify` fails on; only the wording and the severity are decided here.
   IFS=$'\t' read -r mode_s mode < <(release_perms "$CONF/.env" 600)
   case "$mode_s" in
-    ok)      ok "/etc/kira/.env exists, mode 600" ;;
-    missing) bad "/etc/kira/.env is not a file — kira prepare did not run" ;;
-    *)       bad "/etc/kira/.env mode is ${mode:-unknown}, expected 600" ;;
+    ok) ok "/etc/kira/.env exists, mode 600" ;;
+    *)  bad "/etc/kira/.env mode is ${mode:-unknown}, expected 600" ;;
   esac
   for key in KIRA_TOKEN KIRA_HERMES_KEY SEARXNG_SECRET; do
-    IFS=$'\t' read -r secret_s secret_k < <(release_secret "$key" "$(env_val "$key")")
+    secret_s="$(release_secret "$(env_val "$key")")"
     if [ "$secret_s" = ok ]; then ok "$key generated" ; else bad "$key is empty in /etc/kira/.env"; fi
   done
 else
@@ -113,7 +112,7 @@ fi
 section "media disk"
 media="$(env_val KIRA_MEDIA_ROOT)"; media="${media:-/srv/media}"
 media_ok=0
-IFS=$'\t' read -r mount_s mount_path < <(release_mount "$media")
+mount_s="$(release_mount "$media")"
 if [ "$mount_s" = ok ]; then
   media_ok=1
   ok "$media is a mount point"

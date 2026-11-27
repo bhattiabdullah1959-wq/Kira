@@ -288,9 +288,17 @@ printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert
   || bad "stdout is not the documented JSON document"
 
 name="verify: an unknown option is refused"
-stub_reset
 run_cmd "$k" verify --frobnicate
 want_rc 1; want "usage: kira verify [--json]"
+
+# This is why release_perms has no "missing" status: verify refuses to start
+# without a .env, so every check after the guard may assume the file exists. The
+# guard was doing that job untested.
+name="verify: no .env at all stops before any check"
+mv "$work/conf/.env" "$work/conf/.env.away"
+run_cmd "$k" verify
+mv "$work/conf/.env.away" "$work/conf/.env"
+want_rc 1; want "is missing; run: kira prepare"; want_not "PASS"
 
 # ==========================================================================
 # kira-acceptance — the same verdicts, softened to warnings, never a failure

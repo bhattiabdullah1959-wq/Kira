@@ -22,9 +22,15 @@
 #
 #   release_health URL                ok | no-curl | unhealthy, <curl's own words>
 #   release_mount PATH                ok | not-mounted
-#   release_owner PATH EXPECTED       ok | no-path | mismatch, <uid:gid>
-#   release_perms FILE EXPECTED       ok | missing | wrong, <mode>
-#   release_secret KEY VALUE          ok | empty
+#   release_owner PATH EXPECTED       ok | mismatch, <uid:gid>
+#   release_perms FILE EXPECTED       ok | wrong, <mode>
+#   release_secret VALUE              ok | empty
+#
+# The evidence is what the caller could not already know: a mode it never asked
+# about, an owner it guessed at, curl's error text. A path or a key the caller
+# passed in is not echoed back, and there are no "missing" statuses — every caller
+# establishes the file exists before asking, so a branch for it would be dead code
+# that looks like coverage.
 #
 # release_secret takes the value rather than reading .env: the parser lives in
 # env.sh and is shared too, and this file has no business knowing where /etc/kira
@@ -100,9 +106,9 @@ release_health() { # release_health URL
 
 release_mount() { # release_mount PATH
   if mountpoint -q "$1" 2>/dev/null; then
-    printf 'ok\t%s\n' "$1"
+    printf 'ok\n'
   else
-    printf 'not-mounted\t%s\n' "$1"
+    printf 'not-mounted\n'
   fi
 }
 
@@ -111,10 +117,6 @@ release_mount() { # release_mount PATH
 # happen even though every file in it looks fine.
 release_owner() { # release_owner PATH EXPECTED — EXPECTED is uid:gid
   local path="$1" expected="$2" actual
-  if [ ! -e "$path" ]; then
-    printf 'no-path\t%s\n' "$path"
-    return
-  fi
   actual="$(stat -c '%u:%g' "$path" 2>/dev/null || true)"
   if [ "$actual" = "$expected" ]; then
     printf 'ok\t%s\n' "$actual"
@@ -125,10 +127,6 @@ release_owner() { # release_owner PATH EXPECTED — EXPECTED is uid:gid
 
 release_perms() { # release_perms FILE EXPECTED — octal mode, e.g. 600
   local file="$1" expected="$2" mode
-  if [ ! -e "$file" ]; then
-    printf 'missing\t%s\n' "$file"
-    return
-  fi
   mode="$(stat -c '%a' "$file" 2>/dev/null || true)"
   if [ "$mode" = "$expected" ]; then
     printf 'ok\t%s\n' "$mode"
@@ -140,11 +138,11 @@ release_perms() { # release_perms FILE EXPECTED — octal mode, e.g. 600
 # Presence only. An empty KIRA_TOKEN locks the bridge out of its own panel, and an
 # empty HASS_TOKEN leaves the house unreachable — both are "the box is assembled
 # and useless" rather than "assembled".
-release_secret() { # release_secret KEY VALUE
-  if [ -n "$2" ]; then
-    printf 'ok\t%s\n' "$1"
+release_secret() { # release_secret VALUE
+  if [ -n "$1" ]; then
+    printf 'ok\n'
   else
-    printf 'empty\t%s\n' "$1"
+    printf 'empty\n'
   fi
 }
 

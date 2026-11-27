@@ -121,7 +121,7 @@ MUTATIONS = [
     (
         "checks.sh: an empty secret counts as set",
         "appliance/checks.sh",
-        'if [ -n "$2" ]; then',
+        'if [ -n "$1" ]; then',
         "if true; then",
         "verify: a required secret is empty",
     ),
