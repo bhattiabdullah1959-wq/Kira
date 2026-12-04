@@ -120,8 +120,14 @@ Settings → **Voice assistants** → **Add assistant**, name it `KIRA`:
 - **Preferred**: yes
 
 Then per satellite: **Settings → Devices & services → Assist satellites** → assign
-each Pi to an **area**. The area names are what "the kitchen" means in every
+each one to an **area**. The area names are what "the kitchen" means in every
 sentence KIRA resolves. Get these right before complaining about intent matching.
+
+A satellite is a mic, a speaker and a small Linux host — a Raspberry Pi, or any
+Debian/Ubuntu PC with a USB mic, which is the cheaper way to start. Name it
+`kira-<room>` so the entity is `assist_satellite.kira_<room>`, matching KIRA's
+defaults. Hardware, installation and the no-Pi path:
+[`satellite.md`](satellite.md).
 
 ## 6. Fast sentences
 
