@@ -10,7 +10,7 @@
 #   - the 2Mic HAT needs its driver compiled on the Pi (slow, do it once)
 #
 #   scp -r scripts/satellite pi@kira-hall:~/
-#   ssh pi@kira-hall 'bash ~/satellite/pi-zero-2w-install.sh --name hall --yes'
+#   ssh pi@kira-hall 'bash ~/satellite/pi-zero-2w-install.sh --name kira-hall --yes'
 #
 # If the Zero stutters on the wake word, point it at the AI box's wake service
 # instead of running one locally:

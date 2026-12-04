@@ -9,7 +9,23 @@ Home Assistant over the Wyoming protocol. KIRA uses two kinds.
 | Pi Zero 2 W | room satellites | wake word, VAD, audio streaming (nothing else) |
 
 Both are installed by `scripts/satellite/`, which writes two systemd units: the
-wake-word service and the satellite itself.
+wake-word service and the satellite itself. A Pi is the recommended host, not a
+requirement: before the Pis arrive, any always-on Debian/Ubuntu machine with a
+USB mic and a speaker can be the first satellite — see
+[Starting without a Pi](#starting-without-a-pi-usb-mic-on-a-pc).
+
+## Naming — `kira-<room>`
+
+`--name` becomes the device name in Home Assistant, and HA derives the Assist
+satellite entity from it: `kira-kitchen` → `assist_satellite.kira_kitchen`. Every
+shipped default expects that prefix — `KIRA_DEFAULT_SATELLITE`, the
+`KIRA_ALERT_MAP` example, the routine and intruder packages — so a satellite
+called plain `kitchen` is never chosen for an announcement or a camera alert.
+
+Use `--name kira-<room>`, and give the machine the same hostname, so
+`kira-kitchen.local` resolves. If HA ends up with a different entity id (it
+de-duplicates against entities that already exist), put the real one in
+`KIRA_DEFAULT_SATELLITE` and `KIRA_ALERT_MAP` in `.env`.
 
 ## Flashing
 
@@ -23,12 +39,13 @@ wake-word service and the satellite itself.
 
 ```bash
 scp -r scripts/satellite pi@kira-kitchen:~/
-ssh pi@kira-kitchen 'bash ~/satellite/pi5-install.sh --name kitchen --yes'
+ssh pi@kira-kitchen 'bash ~/satellite/pi5-install.sh --name kira-kitchen --yes'
 ```
 
 The installer refuses to run apt without `--yes`, and it prints what it will
 install first. On a Zero, add `--wake-url <ai-box>:10400` if local detection
-stutters.
+stutters. The name follows the rule above: `--name kira-kitchen`, not
+`--name kitchen`.
 
 Copy the trained `kira.tflite` to the Pi before running (or into
 `~/wyoming-openwakeword/custom/` afterwards):
@@ -56,7 +73,7 @@ aplay -D plughw:CARD=seeed2micvoicec,DEV=0 /tmp/t.wav
 Pass them to the installer:
 
 ```bash
-bash ~/satellite/pi5-install.sh --name kitchen \
+bash ~/satellite/pi5-install.sh --name kira-kitchen \
   --mic 'plughw:CARD=seeed2micvoicec,DEV=0' \
   --speaker 'plughw:CARD=seeed2micvoicec,DEV=0' --yes
 ```
@@ -80,15 +97,53 @@ Simplest and often best: a USB conference puck or a USB mic with a speaker
 attached. Set it as `--mic`/`--speaker`; on a Pi 5 you can use different devices
 for each.
 
+## Starting without a Pi (USB mic on a PC)
+
+The Pi scripts are thin wrappers: `pi5-install.sh` and `pi-zero-2w-install.sh`
+only pin the Wyoming port and the model name, then `exec` the generic
+`install-satellite.sh`. That script is plain bash — apt, a Python venv,
+`arecord`/`aplay`, two systemd units — with nothing ARM-specific in it, so an
+always-on Debian/Ubuntu machine with a USB mic and a speaker is a working
+satellite and the cheapest way to start.
+
+It needs apt (so not the Fedora bootc appliance, whose `/usr` is read-only), a
+mic `arecord` can open at 16 kHz mono, a speaker, and LAN access to both Home
+Assistant and the AI box. The test commands above work unchanged; use
+`arecord -L` and `aplay -L` for the names.
+
+```bash
+scp -r scripts/satellite user@box:~/
+ssh user@box 'bash ~/satellite/install-satellite.sh \
+  --name kira-kitchen \
+  --mic plughw:CARD=YourMic,DEV=0 \
+  --speaker plughw:CARD=YourMic,DEV=0 \
+  --wake-url 192.168.1.20:10400 \
+  --yes'
+```
+
+`--wake-url` points at the AI box's `openwakeword` container on port 10400, so
+the satellite needs neither `kira.tflite` nor the CPU for wake detection. Drop
+the flag to run openWakeWord locally; the installer then expects
+`~/kira.tflite`.
+
+The unit binds `0.0.0.0:10700`, so HA on another machine can add it as a
+Wyoming device. One satellite is one mic and one speaker: two rooms need two
+instances on different ports (the installer writes a single unit, so a second
+one is a hand copy) or, more simply, two machines.
+
+This path is not the one the scripts were written for, and no satellite has been
+installed on hardware in this project yet — treat the first run as the test.
+
 ## Registering with Home Assistant
 
 Settings → Devices & services → **Add integration** → *Wyoming Protocol*:
 
-- host: `kira-kitchen.local` or the Pi's IP
-- port: the one the installer used (10700 for the Pi 5 script, 10701 for the Zero)
+- host: `kira-kitchen.local` or the box's IP
+- port: the one the installer used (10700 by default, 10701 for the Zero wrapper)
 
 Then **Settings → Devices & services → Assist satellites** → assign the area. The
-area is the only thing that makes "the kitchen" work, so do it for every Pi.
+area is the only thing that makes "the kitchen" work, so do it for every
+satellite, Pi or not.
 
 ## Room placement (this matters more than the model)
 

@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# KIRA satellite installer — runs ON the Raspberry Pi, over SSH.
+# KIRA satellite installer — runs ON the satellite box, over SSH.
+#
+# A Raspberry Pi is the documented default, but this is plain bash + apt + ALSA:
+# any Debian/Ubuntu machine with a USB mic and speaker works too (the appliance's
+# Fedora image does not — read-only /usr, no apt).
 #
 #   scp -r scripts/satellite pi@kira-kitchen:~/
-#   ssh pi@kira-kitchen 'bash ~/satellite/install-satellite.sh --name kitchen'
+#   ssh pi@kira-kitchen 'bash ~/satellite/install-satellite.sh --name kira-kitchen'
 #
 # What it installs, all on the Pi:
 #   - wyoming-satellite      (mic → HA, wake word, VAD, speaker)
@@ -27,7 +31,7 @@ usage() {
   cat <<'EOF'
 
 Options:
-  --name <room>        satellite name shown in Home Assistant (required)
+  --name kira-<room>   e.g. kira-kitchen; becomes assist_satellite.kira_<room> (required)
   --mic <alsa-device>  arecord -D value, e.g. plughw:CARD=seeed2micvoicec,DEV=0
   --speaker <device>   aplay -D value, default: the same device as --mic
   --wake-url <url>     local openWakeWord (default) or tcp://<ai-box>:10400
@@ -93,8 +97,14 @@ die() {
 
 [ -n "$NAME" ] || {
   usage
-  die "--name is required (e.g. --name kitchen)"
+  die "--name is required (e.g. --name kira-kitchen)"
 }
+case "$NAME" in
+  kira-*) ;;
+  *)
+    warn "name '$NAME' does not follow kira-<room>; KIRA's shipped defaults expect assist_satellite.kira_<room>"
+    ;;
+esac
 [ -n "$MIC" ] || MIC="default"
 [ -n "$SPEAKER" ] || SPEAKER="$MIC"
 HOME_DIR="$HOME"
@@ -226,7 +236,7 @@ cat <<EOF
 
 Next, in Home Assistant:
   Settings -> Devices & services -> Add integration -> Wyoming Protocol
-    host: ${NAME}.local (or this Pi's IP)   port: ${SATELLITE_PORT}
+    host: ${NAME}.local (or this box's IP)   port: ${SATELLITE_PORT}
   Then assign the satellite to its area (Settings -> Devices & services ->
   Assist satellites) and pick the KIRA assistant.
 

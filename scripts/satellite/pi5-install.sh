@@ -6,7 +6,7 @@
 # or living room) and the one used for testing new models.
 #
 #   scp -r scripts/satellite pi@kira-kitchen:~/
-#   ssh pi@kira-kitchen 'bash ~/satellite/pi5-install.sh --name kitchen --yes'
+#   ssh pi@kira-kitchen 'bash ~/satellite/pi5-install.sh --name kira-kitchen --yes'
 #
 # Then add it in Home Assistant as a Wyoming Protocol device on port 10700.
 #

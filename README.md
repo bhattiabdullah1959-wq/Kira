@@ -75,6 +75,7 @@ Hermes. That means a dead model never breaks the lights.
 | AI box | Ryzen 5 5500, 32 GB RAM, 500 GB NVMe + 4 TB SkyHawk HDD, GeForce RTX 3060 12 GB (CUDA) | Ollama, Hermes Agent, KIRA bridge, Frigate, faster-whisper, Piper, openWakeWord, KIRA CORE; recordings/media on the HDD |
 | HA box | OptiPlex 7020 SFF | Home Assistant OS, Mosquitto, Jellyfin (+ optional Minecraft), the Zigbee dongle |
 | Primary satellite | Raspberry Pi 5 | Wyoming satellite + local wake word, USB mic/speaker (or 2Mic HAT) |
+| First satellite (optional) | any Debian/Ubuntu PC with a USB mic/speaker | the same Wyoming satellite installer; `--wake-url` to the AI box saves it the wake model |
 | Room satellites | Raspberry Pi Zero 2 W (64-bit OS) | Wyoming satellite + local wake word |
 | Zigbee | Sonoff Zigbee 3.0 USB dongle (ZBDongle-P/E) | ZHA (default) or Zigbee2MQTT |
 | Cameras | any RTSP cameras | Frigate detect + record, snapshots for the vision model |
@@ -148,15 +149,17 @@ at the bridge, the Assist pipeline, satellite areas) are spelled out in
 
 ```bash
 scp -r scripts/satellite pi@kira-kitchen:~/
-ssh pi@kira-kitchen 'bash ~/satellite/pi5-install.sh --name kitchen --yes'
+ssh pi@kira-kitchen 'bash ~/satellite/pi5-install.sh --name kira-kitchen --yes'
 
 scp -r scripts/satellite pi@kira-hall:~/
-ssh pi@kira-hall 'bash ~/satellite/pi-zero-2w-install.sh --name hall --yes'
+ssh pi@kira-hall 'bash ~/satellite/pi-zero-2w-install.sh --name kira-hall --yes'
 ```
 
 Each script installs the Wyoming satellite, a local wake-word service, and two
-systemd units. Then add the Pi in HA as a Wyoming device. Details, audio device
-names and the 2Mic HAT driver: [`docs/satellite.md`](docs/satellite.md).
+systemd units. Then add the satellite in HA as a Wyoming device. Names follow
+`kira-<room>` (`--name kira-kitchen` → `assist_satellite.kira_kitchen`). Details,
+audio device names, the 2Mic HAT driver and the no-Pi USB-mic path:
+[`docs/satellite.md`](docs/satellite.md).
 
 ### 5. The wall panel
 

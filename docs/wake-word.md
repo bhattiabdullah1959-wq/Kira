@@ -59,7 +59,7 @@ simple one works):
    running the installer, or let the satellite use the AI box's wake service:
 
    ```bash
-   bash scripts/satellite/pi-zero-2w-install.sh --name hall --wake-url 192.168.1.20:10400 --yes
+   bash scripts/satellite/pi-zero-2w-install.sh --name kira-hall --wake-url 192.168.1.20:10400 --yes
    ```
 
 ## Tuning

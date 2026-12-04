@@ -5,7 +5,7 @@ Compose stack for a normal Linux box (`compose/ai-box`), and a Fedora bootc
 appliance image for a dedicated box (`appliance/`). Nothing talks to a cloud
 service: no accounts, no API keys, no telemetry.
 
-Last updated: 2026-11-27.
+Last updated: 2026-12-04.
 
 ## How this file is used
 
@@ -1485,6 +1485,35 @@ the mountpoint stub, and an ownership mismatch is produced by changing `PUID` ra
 `chown` (no root here). Those are the on-box checklist's job, and the checklist now says how to
 perform each by hand.
 
+**One naming rule for satellites: `kira-<room>`.** The docs and the installers said
+`--name kitchen`, while every shipped default — `KIRA_ALERT_MAP`, the routine and
+intruder packages, the bridge's fallback satellite — named
+`assist_satellite.kira_kitchen`. A satellite installed the documented way would have
+been invisible to camera alerts and library announcements, and `.env.example` never
+mentioned `KIRA_DEFAULT_SATELLITE` at all, though `bridge/kira_bridge/config.py`
+reads it.
+
+The convention is the one the defaults already used: the satellite's `--name` is
+`kira-<room>`, HA derives `assist_satellite.kira_<room>` from it, and the box's
+hostname is the same (`kira-kitchen.local`). README, `docs/satellite.md`,
+`docs/wake-word.md`, both Pi wrappers and `install-satellite.sh` now show that form;
+`install-satellite.sh` warns (does not fail) on a name without the prefix, so the
+mismatch shows up at install time instead of as an alert that goes nowhere.
+`.env.example` gained the missing `KIRA_DEFAULT_SATELLITE=assist_satellite.kira_hall`
+with the rule written next to it.
+
+`docs/satellite.md` also gained **Starting without a Pi**: the Pi wrappers only pin
+the port and the model, and `install-satellite.sh` is generic bash + apt + ALSA, so a
+Debian/Ubuntu box with a USB conference puck can be the first satellite, pointed at
+the AI box's wake service with `--wake-url <ai-box>:10400`.
+
+Evidence: every command example in README, `docs/` and the two wrappers now passes
+`--name kira-<room>` (the one remaining `--name kitchen` is the satellite doc's
+explicit counter-example), and `make -C appliance check` is green (it also lints the
+three edited scripts). Not verified: no satellite installed on any hardware, and the `assist_satellite` entity
+id HA derives from a device name was not exercised against a live HA — the doc says
+what to do if HA picks a different id.
+
 ## Next (in order)
 
 1. **Build the image** on a machine with rootful podman and ~15 GB free (not this dev
@@ -1732,6 +1761,15 @@ kira-acceptance     # want: PASS bridge image was built from the sources this re
 
 ## Decisions
 
+- **2026-12-04 — satellites are named `kira-<room>`; the entity id is the contract.**
+  `--name` is what HA turns into `assist_satellite.<slug>`, and every shipped default
+  (alert map, fallback satellite, routine and intruder packages) already assumed the
+  `kira_` prefix. Changing the examples was cheaper and less error-prone than
+  rewriting those defaults and the panel's mock data, and it keeps the announced
+  entity name recognisable in HA. The installer warns rather than fails on a name
+  without the prefix: a household that edits `KIRA_ALERT_MAP` and
+  `KIRA_DEFAULT_SATELLITE` to match may name satellites however it likes, but it has
+  to do so deliberately.
 - **2026-11-27 — shfmt runs `-i 2 -ci`, never `-sr`, and its file list is a wildcard.** `-sr` (a
   space after redirect operators) reads better for `> "$file"` but rewrites `2>/dev/null` to
   `2> /dev/null`, and this tree writes redirects unspaced 62 times to 0. A formatter is only worth
