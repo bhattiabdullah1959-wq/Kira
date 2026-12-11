@@ -196,6 +196,27 @@ class Ollama:
             "are. Do not mention clothing colour details you cannot see. If no "
             "person is clearly visible, say that instead."
         )
+        return await self._vision(prompt, image_bytes)
+
+    async def describe_screen(self, image_bytes: bytes) -> str:
+        """Describe a screenshot the household shared on purpose.
+
+        Different question from a camera frame: the useful answer is what the
+        page or app is and whether something on it looks wrong, not who is in
+        the picture.
+        """
+        prompt = (
+            "This is a screenshot of the user's own computer screen. They asked "
+            "KIRA what is on it. Describe it for them in two or three short "
+            "sentences: which application or page it is, the main thing on it, "
+            "and any error, warning or dialog that is visible. Read out a heading "
+            "or the error text if that is the clearest answer. Do not invent text "
+            "you cannot read. Do not repeat names, e-mail addresses, phone "
+            "numbers or account numbers you happen to see."
+        )
+        return await self._vision(prompt, image_bytes, num_predict=160)
+
+    async def _vision(self, prompt: str, image_bytes: bytes, num_predict: int = 120) -> str:
         payload = {
             "model": self.settings.vision_model,
             "stream": False,
@@ -206,7 +227,7 @@ class Ollama:
                     "images": [base64.b64encode(image_bytes).decode("ascii")],
                 }
             ],
-            "options": {"num_predict": 120, "temperature": 0.3},
+            "options": {"num_predict": num_predict, "temperature": 0.3},
         }
         try:
             resp = await self._client.post("/api/chat", json=payload)

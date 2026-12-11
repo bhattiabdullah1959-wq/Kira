@@ -813,10 +813,19 @@
   .btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
   #clear-transcript,
+  #screen-look,
   .mute-btn {
     min-height: 28px;
     padding: 0.2rem 0.55rem;
     font-size: 10px;
+    white-space: nowrap;
+  }
+
+  /* Two small buttons live in this head, so the hint must not shrink to one
+     word per line to make room for them. */
+  .area-transcript .panel__head .panel__hint {
+    flex: 0 0 auto;
+    white-space: nowrap;
   }
 
   .scenes {

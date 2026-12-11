@@ -1514,6 +1514,24 @@ three edited scripts). Not verified: no satellite installed on any hardware, and
 id HA derives from a device name was not exercised against a live HA — the doc says
 what to do if HA picks a different id.
 
+**2026-12-11 — "Look at screen": the first thing KIRA looks at on purpose.** The
+Transcript header gained a button. It asks the browser for one frame of a screen the
+user picks (`getDisplayMedia`), scales it to 1600 px wide, and sends a JPEG data URL to
+`POST /api/vision/screen`. The bridge asks the local `qwen2.5vl:7b` the same way it asks
+about a camera snapshot, speaks the answer on `KIRA_DEFAULT_SATELLITE`, and puts both
+lines in the transcript. The payload is decoded, size-checked (6 MB) and magic-checked
+(JPEG or PNG) before the model sees it; the image is never written to disk, never put
+in the transcript and never in a log line (a failure logs the byte count only).
+`speak: false` keeps it silent, and a dead satellite loses the speech, not the
+description.
+
+Evidence: bridge suite **97 passed** (8 new cases in `bridge/tests/test_vision.py`: auth,
+four refused payloads, oversize 413, success with announce, silent, dead speaker, model
+failure, empty answer); `npm run build` clean (tsc + vite, 534 kB bundle). Not verified:
+no real vision model was called and no browser was driven, so the capture path, the
+spoken answer and the button's appearance were not seen. iOS Safari has no
+`getDisplayMedia`; the button is written to say so.
+
 **2026-12-11 — Open Ultron comparison.** `docs/compare-open-ultron.md` sets KIRA beside
 Open Ultron, a Windows desktop voice assistant built on Stanford's OpenJarvis and
 promoted by an Instagram reel: features, privacy, hardware, and eight of the reel's
@@ -1562,6 +1580,10 @@ are hard to undo, and on-demand vision ("KIRA, what is this?").
   version off; and the build now depends on snapshot.debian.org staying reachable — if the
   archive goes away the build fails rather than silently floating, which is the intended
   trade.
+- **"Look at screen" has never seen a real model or a real browser.** The route is
+  covered by 8 tests with the vision call stubbed, and the panel type-checks and builds,
+  but no screenshot was captured and no description was spoken. The first run against
+  `qwen2.5vl:7b` may need its prompt or `num_predict` adjusted.
 - **The container comparison has also only run against a stub.** Stage 17's check is exercised
   with a stub `docker` that models image IDs; it is not known from here whether compose ever
   really leaves an old container in place on this appliance, and the non-`running` warning path

@@ -16,6 +16,7 @@ import type {
   HaState,
   KiraCommandResult,
   KiraStatus,
+  ScreenLookResult,
   TranscriptLine,
 } from './types';
 
@@ -268,6 +269,23 @@ export class MockBackend implements Backend {
     this.emit({ type: 'states' });
     this.emit({ type: 'orb', state: 'speaking' });
     return result;
+  }
+
+  async screenLook(_image: string, _speak = true): Promise<ScreenLookResult> {
+    this.emit({ type: 'orb', state: 'thinking' });
+    await new Promise((resolve) => window.setTimeout(resolve, 700));
+    const description =
+      'A browser window with the KIRA CORE panel open: the orb, the transcript and the kitchen light. No error is visible.';
+    this.transcript.push({ role: 'user', text: 'look at my screen', created_at: now() });
+    this.transcript.push({ role: 'kira', text: description, engine: 'vision', created_at: now() });
+    this.emit({ type: 'transcript' });
+    this.emit({ type: 'orb', state: 'speaking' });
+    return {
+      description,
+      spoken: 'The KIRA CORE panel is open in a browser window.',
+      spoken_to: 'assist_satellite.kira_hall',
+      at: now(),
+    };
   }
 
   async cameraFrame(_camera: string): Promise<string | null> {

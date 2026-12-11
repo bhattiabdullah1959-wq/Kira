@@ -32,6 +32,50 @@ const delay = (ms: number) => new Promise<void>((resolve) => window.setTimeout(r
 
 let config: KiraConfig | null = null;
 
+const SCREEN_MAX_WIDTH = 1600;
+
+/**
+ * One frame of whatever the user picks, as a JPEG data URL.
+ *
+ * The browser asks which surface to share; KIRA never captures on its own and
+ * never records a stream, it takes one frame and stops every track.
+ */
+async function grabScreenFrame(): Promise<string | null> {
+  const media = navigator.mediaDevices;
+  if (!media?.getDisplayMedia) return null;
+
+  const stream = await media.getDisplayMedia({ video: { frameRate: 1 }, audio: false });
+  try {
+    const video = document.createElement('video');
+    video.srcObject = stream;
+    video.muted = true;
+    await video.play();
+
+    type FrameCallback = (callback: () => void) => number;
+    const nextFrame = (video as HTMLVideoElement & { requestVideoFrameCallback?: FrameCallback })
+      .requestVideoFrameCallback;
+    await new Promise<void>((resolve) => {
+      if (nextFrame) nextFrame.call(video, () => resolve());
+      else window.setTimeout(resolve, 400);
+    });
+
+    const sourceWidth = video.videoWidth || SCREEN_MAX_WIDTH;
+    const sourceHeight = video.videoHeight || Math.round(SCREEN_MAX_WIDTH * 0.5625);
+    const width = Math.min(SCREEN_MAX_WIDTH, sourceWidth);
+    const height = Math.max(1, Math.round(sourceHeight * (width / sourceWidth)));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    context.drawImage(video, 0, 0, width, height);
+    return canvas.toDataURL('image/jpeg', 0.82);
+  } finally {
+    stream.getTracks().forEach((track) => track.stop());
+  }
+}
+
 async function animatedBoot(sound: SoundKit): Promise<void> {
   const overlay = document.getElementById('boot');
   const log = document.getElementById('boot-log');
@@ -197,6 +241,49 @@ async function start(): Promise<void> {
     } finally {
       if (send) send.disabled = false;
       input?.focus();
+    }
+  });
+
+  // -------------------------------------------------------------- screen look
+  // One frame, on request, through the local vision model. The picture is not
+  // stored anywhere; the description is spoken on the default satellite.
+  const screenButton = document.getElementById('screen-look') as HTMLButtonElement | null;
+
+  screenButton?.addEventListener('click', async () => {
+    if (screenButton.disabled) return;
+    screenButton.disabled = true;
+    if (status) status.textContent = 'Choose what to share. One frame goes to your AI box.';
+    try {
+      const image = await grabScreenFrame();
+      if (!image) {
+        if (status) status.textContent = 'This browser cannot share a screen.';
+        return;
+      }
+      setOrb('thinking');
+      const result = await backend.screenLook(image);
+      if (result) {
+        hud.setOrb('speaking', undefined, 'vision');
+        if (status) {
+          status.textContent = result.spoken_to
+            ? 'KIRA read the screen and said it in the room.'
+            : 'KIRA read the screen, but no satellite answered.';
+        }
+        window.setTimeout(() => setOrb('idle'), 4200);
+      } else {
+        if (status) status.textContent = 'No answer. The bridge log has the reason.';
+        setOrb('idle');
+      }
+    } catch (error) {
+      const name = (error as DOMException | null)?.name;
+      if (status) {
+        status.textContent =
+          name === 'NotAllowedError'
+            ? 'Screen sharing was cancelled.'
+            : 'The screen could not be captured.';
+      }
+      setOrb('idle');
+    } finally {
+      screenButton.disabled = false;
     }
   });
 

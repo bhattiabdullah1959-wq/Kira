@@ -176,6 +176,13 @@ Fullscreen it, turn the screen off in the tablet settings, and set it to wake on
 touch. KIRA CORE works from the LAN with no internet; fonts are bundled, and the
 low-power switch halves the particle count for weak tablets.
 
+**Look at screen** in the Transcript header shares one frame of a screen you pick
+(any window, a tab, or the whole display, chosen in the browser's own picker). The
+vision model on the AI box reads it, KIRA speaks the answer in the room, and the
+description joins the transcript. You can also ask by voice — the route is
+`POST /api/vision/screen` — and the button is the only part that needs a browser.
+The frame is not saved and not logged.
+
 ### 6. Cameras (optional but this is the best bit)
 
 Set the RTSP URLs in `config/frigate/config.yml`, put the MQTT credentials in
@@ -253,6 +260,9 @@ docker exec kira-ollama ollama ps  # model loaded, context, GPU/CPU split
   beyond the rolling transcript in `/data/kira.sqlite3` (200 lines, on the AI box).
 - Camera snapshots go to your Frigate and, for the description, to your vision
   model. They are not uploaded anywhere.
+- A screen you share with **Look at screen** is turned into one JPEG in the panel,
+  sent to that same local model, and dropped. It is not written to disk, not put
+  in the transcript, and not in a log line.
 - The dashboard is a LAN appliance. It holds a Home Assistant token in
   `config.json` inside its container. Do not publish port 8088 or 8787 to the
   internet.

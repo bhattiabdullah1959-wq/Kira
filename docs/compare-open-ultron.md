@@ -101,11 +101,10 @@ Effort is a guess, not a measurement.
    today has no confirmation step; a scene or announcement is harmless, but a
    future unlock, alarm-disarm or file action is not. Better to have the
    pattern before the first dangerous skill exists.
-3. **Look-at-this on demand.** Medium effort. `qwen2.5vl` is already loaded for
-   Frigate snapshots; a panel button that sends a camera snapshot, or a
-   satellite phrase "KIRA, what is this?", turns the vision model into
-   something you can ask. Stays inside the LAN, so it does not weaken the
-   privacy rule.
+3. **Look-at-this on demand.** Built on 2026-12-11: **Look at screen** in the
+   panel's Transcript header sends one frame of a screen you pick to the local
+   vision model and speaks the answer. See `PROGRESS.md`. The same route would
+   take a camera frame or a phone photo; that part is not built.
 4. **An offline wake-word variant that ships.** Low effort, high risk of
    disappointment: a shipped model is trained on other voices. KIRA's
    train-your-own rule is the correct one; if anything, ship two or three
@@ -129,6 +128,6 @@ Effort is a guess, not a measurement.
 
 ## What this changes in the repo
 
-Nothing in code. The comparison produced three candidate stages (redaction,
-approval gate, look-at-this) and no decision to adopt them yet. They are
-recorded in `PROGRESS.md` as options, not as part of the ranked plan.
+One of the three: look-at-this became **Look at screen** (see `PROGRESS.md`,
+2026-12-11). Redaction and the approval gate are recorded as options, not as part
+of the ranked plan.

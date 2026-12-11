@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import hmac
 import json
 import logging
@@ -236,6 +237,35 @@ def _allowed_snapshot(url: str) -> bool:
     return parsed.hostname in {host for host in allowed if host}
 
 
+def _decode_image(value: Any, field: str = "image") -> bytes:
+    """Turn a data URL or bare base64 into image bytes, or refuse it.
+
+    The panel sends a data URL from a canvas, but the route accepts bare
+    base64 too, so a script can use it. The magic bytes are checked rather
+    than trusted: the vision model is handed whatever arrives.
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(status_code=422, detail=f"{field} is required")
+    raw = value.strip()
+    if raw.startswith("data:"):
+        header, _, payload = raw.partition(",")
+        if ";base64" not in header:
+            raise HTTPException(status_code=422, detail="image must be base64-encoded")
+        raw = payload
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise HTTPException(status_code=422, detail="image is not valid base64") from exc
+    if len(data) > MAX_SNAPSHOT_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"image is too large (max {MAX_SNAPSHOT_BYTES // (1024 * 1024)} MB)",
+        )
+    if not (data.startswith(b"\xff\xd8\xff") or data.startswith(b"\x89PNG\r\n\x1a\n")):
+        raise HTTPException(status_code=422, detail="image must be a JPEG or PNG")
+    return data
+
+
 async def _fetch_snapshot(body: dict[str, Any]) -> bytes | None:
     url = str(body.get("snapshot_url") or "").strip()
     event_id = str(body.get("event_id") or "").strip()
@@ -318,7 +348,7 @@ async def root() -> dict[str, Any]:
         "docs": "/docs",
         "endpoints": [
             "/v1/chat/completions", "/api/command", "/api/status", "/api/state",
-            "/api/brain", "/api/intruder", "/api/cameras", "/ws",
+            "/api/brain", "/api/intruder", "/api/cameras", "/api/vision/screen", "/ws",
         ],
     }
 
@@ -719,6 +749,53 @@ async def intruder(body: dict[str, Any]) -> dict[str, Any]:
         "description": description,
         "spoken": spoken,
         "spoken_to": spoken_to,
+    }
+
+
+@app.post("/api/vision/screen", dependencies=[Auth])
+async def vision_screen(body: dict[str, Any]) -> dict[str, Any]:
+    """Look at one screenshot the household shared on purpose.
+
+    The bytes go to the local vision model and nowhere else: not to disk, not
+    into the transcript, not into a log line. The answer is spoken on the
+    default satellite, the same way a spoken question is answered.
+    """
+    image = _decode_image(body.get("image"))
+    speak = bool(body.get("speak", True))
+    satellite = kira.settings.default_satellite
+
+    try:
+        description = await kira.ollama.describe_screen(image)
+    except UpstreamError as exc:
+        log.warning("screen vision failed (%d bytes): %s", len(image), exc)
+        raise HTTPException(status_code=502, detail="the vision model did not answer") from exc
+    description = description.strip()
+    if not description:
+        raise HTTPException(status_code=502, detail="the vision model returned nothing")
+
+    spoken = _two_sentence(description, limit=400)
+    spoken_to = None
+    if speak and satellite:
+        try:
+            await kira.ha.announce(satellite, spoken)
+            spoken_to = satellite
+        except UpstreamError as exc:
+            log.warning("screen announce failed: %s", exc)
+
+    at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    kira.bus.publish({
+        "type": "screen_look",
+        "description": description,
+        "spoken": spoken,
+        "spoken_to": spoken_to,
+        "at": at,
+    })
+    return {
+        "description": description,
+        "spoken": spoken,
+        "spoken_to": spoken_to,
+        "model": kira.settings.vision_model,
+        "at": at,
     }
 
 

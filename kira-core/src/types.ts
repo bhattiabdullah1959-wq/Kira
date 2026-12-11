@@ -78,6 +78,15 @@ export interface KiraCommandResult {
   fallback_reason?: string | null;
 }
 
+/** What the bridge answers when the panel shares one frame of a screen. */
+export interface ScreenLookResult {
+  description: string;
+  spoken: string;
+  spoken_to: string | null;
+  model?: string;
+  at?: string;
+}
+
 export type BackendEvent =
   | { type: 'states' }
   | { type: 'status' }
@@ -108,4 +117,10 @@ export interface Backend {
   /** Object URL for a camera frame, or null when Frigate has none. */
   cameraFrame(camera: string): Promise<string | null>;
   eventFrame(eventId: string): Promise<string | null>;
+  /**
+   * Send one screenshot (a data URL) to the local vision model.
+   * Resolves to the description, or null when the bridge could not answer.
+   * The image itself is never stored.
+   */
+  screenLook(image: string, speak?: boolean): Promise<ScreenLookResult | null>;
 }

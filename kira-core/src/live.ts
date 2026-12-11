@@ -33,6 +33,7 @@ import type {
   KiraCommandResult,
   KiraStatus,
   OrbState,
+  ScreenLookResult,
   TranscriptLine,
 } from './types';
 
@@ -287,6 +288,32 @@ export class LiveBackend implements Backend {
         role: 'system',
         text: 'The bridge did not answer. Home Assistant controls still work.',
       });
+      this.emit({ type: 'orb', state: 'alert' });
+      return null;
+    }
+  }
+
+  async screenLook(image: string, speak = true): Promise<ScreenLookResult | null> {
+    this.emit({ type: 'orb', state: 'thinking' });
+    try {
+      const resp = await fetch(`${this.config.bridgeUrl}/api/vision/screen`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.config.bridgeToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ image, speak }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!resp.ok) throw new Error(`bridge ${resp.status}`);
+      const result = (await resp.json()) as ScreenLookResult;
+      this.pushTranscript({ role: 'user', text: 'look at my screen' });
+      this.pushTranscript({ role: 'kira', text: result.description, engine: 'vision' });
+      this.emit({ type: 'orb', state: 'speaking' });
+      return result;
+    } catch (error) {
+      console.warn('[kira] screen look failed', error);
+      this.pushTranscript({ role: 'system', text: 'I could not read that screen.' });
       this.emit({ type: 'orb', state: 'alert' });
       return null;
     }
