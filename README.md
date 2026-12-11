@@ -19,6 +19,10 @@ It is not a copy of any product's app, cloud or assets. See
 documentation only) and [`replica/parity.md`](replica/parity.md) for what is
 honestly done.
 
+How it compares with a PC voice assistant such as Open Ultron (features,
+privacy, what to borrow and what not to):
+[`docs/compare-open-ultron.md`](docs/compare-open-ultron.md).
+
 ---
 
 ## How it works

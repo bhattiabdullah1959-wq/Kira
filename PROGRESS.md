@@ -5,7 +5,7 @@ Compose stack for a normal Linux box (`compose/ai-box`), and a Fedora bootc
 appliance image for a dedicated box (`appliance/`). Nothing talks to a cloud
 service: no accounts, no API keys, no telemetry.
 
-Last updated: 2026-12-04.
+Last updated: 2026-12-11.
 
 ## How this file is used
 
@@ -1514,6 +1514,15 @@ three edited scripts). Not verified: no satellite installed on any hardware, and
 id HA derives from a device name was not exercised against a live HA — the doc says
 what to do if HA picks a different id.
 
+**2026-12-11 — Open Ultron comparison.** `docs/compare-open-ultron.md` sets KIRA beside
+Open Ultron, a Windows desktop voice assistant built on Stanford's OpenJarvis and
+promoted by an Instagram reel: features, privacy, hardware, and eight of the reel's
+claims checked against the project README. Ultron was not installed and its source was
+not read, so its column is its own documentation. The comparison found no defect in
+KIRA and changed no code. It records one decision (below) and three options that are
+not in the ranked plan: redaction before the model, an approval gate for actions that
+are hard to undo, and on-demand vision ("KIRA, what is this?").
+
 ## Next (in order)
 
 1. **Build the image** on a machine with rootful podman and ~15 GB free (not this dev
@@ -1761,6 +1770,12 @@ kira-acceptance     # want: PASS bridge image was built from the sources this re
 
 ## Decisions
 
+- **2026-12-11 — take no dependency from Open Ultron; take three patterns.** Ultron's
+  speed on a PC comes from free NVIDIA and OpenRouter tiers behind a local router, and
+  its PC control from a Windows desktop app. Both break standing choices (no accounts or
+  keys; `docs/appliance-decision.md` chose an appliance over a desktop app), so the
+  comparison borrows ideas only — redaction before the model, an approval gate on side
+  effects, on-demand vision — and nothing else. Record: `docs/compare-open-ultron.md`.
 - **2026-12-04 — satellites are named `kira-<room>`; the entity id is the contract.**
   `--name` is what HA turns into `assist_satellite.<slug>`, and every shipped default
   (alert map, fallback satellite, routine and intruder packages) already assumed the
