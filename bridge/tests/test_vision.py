@@ -106,6 +106,138 @@ def test_screen_look_describes_and_speaks(monkeypatch):
     assert all("invoice" not in str(row) for row in after)
 
 
+def _satellite_states():
+    return [
+        {
+            "entity_id": "assist_satellite.kira_kitchen",
+            "state": "idle",
+            "attributes": {"friendly_name": "Kitchen satellite", "area_id": "kitchen"},
+        },
+        {
+            "entity_id": "assist_satellite.kira_hall",
+            "state": "idle",
+            "attributes": {"friendly_name": "Hall satellite", "area_id": "hall"},
+        },
+        {
+            # A satellite HA named itself; only the area says which room it is in.
+            "entity_id": "assist_satellite.wall_panel",
+            "state": "idle",
+            "attributes": {"friendly_name": "Wall panel", "area_id": "living_room"},
+        },
+    ]
+
+
+def test_screen_look_speaks_in_the_panel_room(monkeypatch):
+    announced = []
+
+    async def fake_describe(_image):
+        return "A settings page."
+
+    async def fake_announce(entity_id, message):
+        announced.append((entity_id, message))
+
+    async def fake_states(domain=None):
+        assert domain == "assist_satellite"
+        return _satellite_states()
+
+    monkeypatch.setattr(kira.ollama, "describe_screen", fake_describe)
+    monkeypatch.setattr(kira.ha, "announce", fake_announce)
+    monkeypatch.setattr(kira.ha, "states", fake_states)
+
+    with client() as c:
+        resp = c.post(
+            "/api/vision/screen",
+            json={"image": data_url(), "room": "Kitchen"},
+            headers=HEADERS,
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["room"] == "Kitchen"
+    assert body["spoken_to"] == "assist_satellite.kira_kitchen"
+    assert announced == [("assist_satellite.kira_kitchen", body["spoken"])]
+    assert kira.settings.default_satellite not in [entity for entity, _ in announced]
+
+
+def test_screen_look_finds_the_room_by_area(monkeypatch):
+    announced = []
+
+    async def fake_describe(_image):
+        return "A settings page."
+
+    async def fake_announce(entity_id, message):
+        announced.append(entity_id)
+
+    async def fake_states(domain=None):
+        return _satellite_states()
+
+    monkeypatch.setattr(kira.ollama, "describe_screen", fake_describe)
+    monkeypatch.setattr(kira.ha, "announce", fake_announce)
+    monkeypatch.setattr(kira.ha, "states", fake_states)
+
+    with client() as c:
+        resp = c.post(
+            "/api/vision/screen",
+            json={"image": data_url(), "room": "living room"},
+            headers=HEADERS,
+        )
+    assert resp.status_code == 200
+    assert resp.json()["spoken_to"] == "assist_satellite.wall_panel"
+    assert announced == ["assist_satellite.wall_panel"]
+
+
+def test_screen_look_uses_the_name_convention_when_ha_is_quiet(monkeypatch):
+    announced = []
+
+    async def fake_describe(_image):
+        return "A settings page."
+
+    async def fake_announce(entity_id, message):
+        announced.append(entity_id)
+
+    async def fake_states(domain=None):
+        raise UpstreamError("home assistant states: connection refused")
+
+    monkeypatch.setattr(kira.ollama, "describe_screen", fake_describe)
+    monkeypatch.setattr(kira.ha, "announce", fake_announce)
+    monkeypatch.setattr(kira.ha, "states", fake_states)
+
+    with client() as c:
+        resp = c.post(
+            "/api/vision/screen",
+            json={"image": data_url(), "room": "Office"},
+            headers=HEADERS,
+        )
+    assert resp.status_code == 200
+    assert resp.json()["spoken_to"] == "assist_satellite.kira_office"
+    assert announced == ["assist_satellite.kira_office"]
+
+
+def test_screen_look_keeps_the_description_when_the_room_is_silent(monkeypatch):
+    async def fake_describe(_image):
+        return "A settings page."
+
+    async def fake_announce(_entity_id, _message):
+        raise UpstreamError("home assistant service assist_satellite.announce: 400")
+
+    async def fake_states(domain=None):
+        return _satellite_states()
+
+    monkeypatch.setattr(kira.ollama, "describe_screen", fake_describe)
+    monkeypatch.setattr(kira.ha, "announce", fake_announce)
+    monkeypatch.setattr(kira.ha, "states", fake_states)
+
+    with client() as c:
+        resp = c.post(
+            "/api/vision/screen",
+            json={"image": data_url(), "room": "garage"},
+            headers=HEADERS,
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["description"] == "A settings page."
+    assert body["spoken_to"] is None
+
+
 def test_screen_look_can_stay_silent(monkeypatch):
     announced = []
 

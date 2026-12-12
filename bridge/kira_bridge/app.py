@@ -335,6 +335,53 @@ def _two_sentence(text: str, limit: int = 300) -> str:
     return " ".join(parts[:2]).strip()
 
 
+def _room_slug(room: str) -> str:
+    """`Living Room!` -> `living_room`, the shape HA gives an entity id."""
+    return re.sub(r"[^a-z0-9]+", "_", room.strip().lower()).strip("_")
+
+
+async def _satellite_for_room(room: str) -> str:
+    """The speaker in the room the panel is in.
+
+    The panel sends the room it was installed in. An entity id wins as given;
+    otherwise the satellite whose area, entity id or friendly name is that room;
+    otherwise the house naming contract (`kira-kitchen` ->
+    `assist_satellite.kira_kitchen`); otherwise the default satellite. A room with
+    no speaker is still tried, so the panel can say nobody answered instead of
+    pretending the hall spoke.
+    """
+    room = room.strip()
+    if not room:
+        return kira.settings.default_satellite
+    if room.startswith("assist_satellite."):
+        return room
+    slug = _room_slug(room)
+    if not slug:
+        return kira.settings.default_satellite
+
+    try:
+        states = await kira.ha.states("assist_satellite")
+    except UpstreamError as exc:
+        # HA is down: the naming contract is still worth a try, and the announce
+        # below reports the failure honestly.
+        log.debug("satellite lookup failed: %s", exc)
+        states = []
+
+    for state in states:
+        entity_id = str(state.get("entity_id") or "")
+        object_id = entity_id.split(".", 1)[-1]
+        attrs = state.get("attributes") or {}
+        names = {
+            _room_slug(object_id),
+            _room_slug(object_id.removeprefix("kira_")),
+            _room_slug(str(attrs.get("area_id") or "")),
+            _room_slug(str(attrs.get("friendly_name") or "").removesuffix(" satellite")),
+        }
+        if slug in names:
+            return entity_id
+    return f"assist_satellite.kira_{slug}"
+
+
 # ------------------------------------------------------------------ routes
 @app.get("/healthz")
 async def healthz() -> dict[str, Any]:
@@ -757,12 +804,14 @@ async def vision_screen(body: dict[str, Any]) -> dict[str, Any]:
     """Look at one screenshot the household shared on purpose.
 
     The bytes go to the local vision model and nowhere else: not to disk, not
-    into the transcript, not into a log line. The answer is spoken on the
-    default satellite, the same way a spoken question is answered.
+    into the transcript, not into a log line. The answer is spoken in the room
+    the panel is in (`room`, the panel's own setting), and on the default
+    satellite when the panel names no room.
     """
     image = _decode_image(body.get("image"))
     speak = bool(body.get("speak", True))
-    satellite = kira.settings.default_satellite
+    room = str(body.get("room") or "").strip()[:64]
+    satellite = await _satellite_for_room(room)
 
     try:
         description = await kira.ollama.describe_screen(image)
@@ -788,12 +837,14 @@ async def vision_screen(body: dict[str, Any]) -> dict[str, Any]:
         "description": description,
         "spoken": spoken,
         "spoken_to": spoken_to,
+        "room": room or None,
         "at": at,
     })
     return {
         "description": description,
         "spoken": spoken,
         "spoken_to": spoken_to,
+        "room": room or None,
         "model": kira.settings.vision_model,
         "at": at,
     }

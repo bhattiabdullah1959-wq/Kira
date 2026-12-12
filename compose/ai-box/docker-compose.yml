@@ -320,6 +320,8 @@ services:
       BRIDGE_URL: "http://${KIRA_HOST:-localhost}:${BRIDGE_PORT:-8787}"
       BRIDGE_TOKEN: "${KIRA_TOKEN}"
       JELLYFIN_URL: "${KIRA_JELLYFIN_URL}"
+      # The room this panel is in. Look at screen speaks there, not in the hall.
+      KIRA_PANEL_ROOM: "${KIRA_PANEL_ROOM:-}"
       KIRA_LOW_POWER: "${KIRA_LOW_POWER:-0}"
     ports:
       - "${DASHBOARD_PORT:-8088}:80"

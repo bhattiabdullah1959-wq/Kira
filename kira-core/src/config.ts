@@ -14,6 +14,8 @@ export interface KiraConfig {
   /** Bearer token for the bridge (the same KIRA_TOKEN the services use). */
   bridgeToken: string;
   jellyfinUrl: string;
+  /** The room this panel is mounted in, e.g. "kitchen". Empty = no room set. */
+  room: string;
   lowPower: boolean;
   mock: boolean;
 }
@@ -24,6 +26,7 @@ const FALLBACK: KiraConfig = {
   bridgeUrl: '',
   bridgeToken: '',
   jellyfinUrl: '',
+  room: '',
   lowPower: false,
   mock: true,
 };
@@ -45,6 +48,7 @@ function normalize(raw: Partial<KiraConfig> | null | undefined): KiraConfig {
     bridgeUrl,
     bridgeToken: raw.bridgeToken || '',
     jellyfinUrl: (raw.jellyfinUrl || '').replace(/\/+$/, ''),
+    room: (raw.room || '').trim().toLowerCase(),
     lowPower: Boolean(raw.lowPower),
     // Mock unless we have a real Home Assistant AND a bridge to talk to.
     mock: raw.mock ?? !(hasHa && bridgeUrl),
@@ -52,6 +56,15 @@ function normalize(raw: Partial<KiraConfig> | null | undefined): KiraConfig {
 }
 
 export async function loadConfig(): Promise<KiraConfig> {
+  const config = await readConfig();
+  // ?room=kitchen pins the room on a tablet without rebuilding its config.json.
+  const fromUrl = (new URLSearchParams(window.location.search).get('room') || '')
+    .trim()
+    .toLowerCase();
+  return fromUrl ? { ...config, room: fromUrl } : config;
+}
+
+async function readConfig(): Promise<KiraConfig> {
   if (window.KIRA_CONFIG) return normalize(window.KIRA_CONFIG);
   try {
     const resp = await fetch('./config.json', { cache: 'no-store' });

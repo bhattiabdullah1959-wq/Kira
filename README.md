@@ -178,10 +178,15 @@ low-power switch halves the particle count for weak tablets.
 
 **Look at screen** in the Transcript header shares one frame of a screen you pick
 (any window, a tab, or the whole display, chosen in the browser's own picker). The
-vision model on the AI box reads it, KIRA speaks the answer in the room, and the
-description joins the transcript. You can also ask by voice — the route is
-`POST /api/vision/screen` — and the button is the only part that needs a browser.
-The frame is not saved and not logged.
+vision model on the AI box reads it, KIRA speaks the answer in the room the panel
+is in, and the description joins the transcript. You can also ask by voice — the
+route is `POST /api/vision/screen` — and the button is the only part that needs a
+browser. The frame is not saved and not logged.
+
+Set the room with `KIRA_PANEL_ROOM=kitchen` in `.env` (or `?room=kitchen` on the
+panel's address). KIRA looks for the satellite in that room by its Home Assistant
+area, entity id or name, then for `assist_satellite.kira_<room>` from the naming
+contract. With no room set, it speaks on `KIRA_DEFAULT_SATELLITE`.
 
 ### 6. Cameras (optional but this is the best bit)
 

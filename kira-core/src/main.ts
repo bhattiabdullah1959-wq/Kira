@@ -111,7 +111,7 @@ async function animatedBoot(sound: SoundKit): Promise<void> {
 }
 
 async function chooseBackend(cfg: KiraConfig): Promise<{ backend: Backend; degraded: boolean }> {
-  if (cfg.mock) return { backend: new MockBackend(), degraded: false };
+  if (cfg.mock) return { backend: new MockBackend(cfg.room), degraded: false };
   const live = new LiveBackend(cfg);
   try {
     await live.connect();
@@ -265,7 +265,9 @@ async function start(): Promise<void> {
         hud.setOrb('speaking', undefined, 'vision');
         if (status) {
           status.textContent = result.spoken_to
-            ? 'KIRA read the screen and said it in the room.'
+            ? config?.room
+              ? `KIRA read the screen and said it in the ${config.room}.`
+              : 'KIRA read the screen and said it in the room.'
             : 'KIRA read the screen, but no satellite answered.';
         }
         window.setTimeout(() => setOrb('idle'), 4200);

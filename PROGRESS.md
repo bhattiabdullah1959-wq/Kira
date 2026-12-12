@@ -5,7 +5,7 @@ Compose stack for a normal Linux box (`compose/ai-box`), and a Fedora bootc
 appliance image for a dedicated box (`appliance/`). Nothing talks to a cloud
 service: no accounts, no API keys, no telemetry.
 
-Last updated: 2026-12-11.
+Last updated: 2026-12-12.
 
 ## How this file is used
 
@@ -1531,6 +1531,22 @@ failure, empty answer); `npm run build` clean (tsc + vite, 534 kB bundle). Not v
 no real vision model was called and no browser was driven, so the capture path, the
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
+
+**2026-12-12 — Look at screen speaks in the panel's room.** The answer was always
+spoken on `KIRA_DEFAULT_SATELLITE` (the hall by default), even on a kitchen panel. The
+panel now has a room: `KIRA_PANEL_ROOM` in `.env` writes `room` into `config.json`, and
+`?room=kitchen` on the panel address overrides it for a tablet. The panel sends that room
+with `POST /api/vision/screen`, and the bridge picks the speaker: an entity id as given, else
+the satellite whose Home Assistant area, entity id or friendly name is that room, else
+`assist_satellite.kira_<room>` (the installer's naming contract), else the default
+satellite. With no room set, nothing changes. If the room has no speaker, HA refuses the
+announce, the description is still returned, and the panel says no satellite answered.
+
+Evidence: bridge suite **101 passed** (4 new cases in `bridge/tests/test_vision.py`: room by
+name, room by area with an entity HA named itself, naming contract when HA states fail, dead
+room speaker keeping the description); panel `npm run build` clean. Not verified: no real
+Home Assistant or satellite, so the announce to a real room speaker was not heard, and the
+panel was not opened in a browser for this change.
 
 **2026-12-11 — Open Ultron comparison.** `docs/compare-open-ultron.md` sets KIRA beside
 Open Ultron, a Windows desktop voice assistant built on Stanford's OpenJarvis and
