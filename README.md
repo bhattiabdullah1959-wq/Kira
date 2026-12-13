@@ -184,9 +184,10 @@ route is `POST /api/vision/screen` — and the button is the only part that need
 browser. The frame is not saved and not logged.
 
 Set the room with `KIRA_PANEL_ROOM=kitchen` in `.env` (or `?room=kitchen` on the
-panel's address). KIRA looks for the satellite in that room by its Home Assistant
-area, entity id or name, then for `assist_satellite.kira_<room>` from the naming
-contract. With no room set, it speaks on `KIRA_DEFAULT_SATELLITE`.
+panel's address, which is what a second tablet uses). KIRA looks for the satellite
+in that Home Assistant area, or whose entity id is that room, then for
+`assist_satellite.kira_<room>` from the naming contract. With no room set, it
+speaks on `KIRA_DEFAULT_SATELLITE`.
 
 ### 6. Cameras (optional but this is the best bit)
 

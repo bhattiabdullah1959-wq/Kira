@@ -166,9 +166,6 @@ const CAMERA_EVENTS: CameraEvent[] = [
 
 export class MockBackend implements Backend {
   readonly mock = true;
-
-  /** The room the panel is in, so the mock answers the way the bridge would. */
-  constructor(private readonly room = '') {}
   states: Record<string, HaState> = seedStates();
   areas: Area[] = AREAS;
   entityAreas: Record<string, string> = Object.fromEntries(
@@ -286,7 +283,7 @@ export class MockBackend implements Backend {
     return {
       description,
       spoken: 'The KIRA CORE panel is open in a browser window.',
-      spoken_to: this.room ? `assist_satellite.kira_${this.room}` : 'assist_satellite.kira_hall',
+      spoken_to: 'assist_satellite.kira_hall',
       at: now(),
     };
   }

@@ -343,16 +343,13 @@ def _room_slug(room: str) -> str:
 async def _satellite_for_room(room: str) -> str:
     """The speaker in the room the panel is in.
 
-    The panel sends the room it was installed in. An entity id wins as given;
-    otherwise the satellite whose area, entity id or friendly name is that room;
-    otherwise the house naming contract (`kira-kitchen` ->
-    `assist_satellite.kira_kitchen`); otherwise the default satellite. A room with
-    no speaker is still tried, so the panel can say nobody answered instead of
-    pretending the hall spoke.
+    An entity id wins as given. Otherwise the satellite in that Home Assistant
+    area, or whose entity id is that room, or the house naming contract
+    (`kira-kitchen` -> `assist_satellite.kira_kitchen`). A room with no speaker is
+    still tried, so the panel can say nobody answered instead of the hall
+    pretending it spoke.
     """
     room = room.strip()
-    if not room:
-        return kira.settings.default_satellite
     if room.startswith("assist_satellite."):
         return room
     slug = _room_slug(room)
@@ -362,22 +359,14 @@ async def _satellite_for_room(room: str) -> str:
     try:
         states = await kira.ha.states("assist_satellite")
     except UpstreamError as exc:
-        # HA is down: the naming contract is still worth a try, and the announce
-        # below reports the failure honestly.
+        # The naming contract below is still worth a try, and the announce
+        # reports the failure honestly.
         log.debug("satellite lookup failed: %s", exc)
         states = []
-
     for state in states:
         entity_id = str(state.get("entity_id") or "")
-        object_id = entity_id.split(".", 1)[-1]
-        attrs = state.get("attributes") or {}
-        names = {
-            _room_slug(object_id),
-            _room_slug(object_id.removeprefix("kira_")),
-            _room_slug(str(attrs.get("area_id") or "")),
-            _room_slug(str(attrs.get("friendly_name") or "").removesuffix(" satellite")),
-        }
-        if slug in names:
+        area = str((state.get("attributes") or {}).get("area_id") or "")
+        if slug in {_room_slug(entity_id.split(".", 1)[-1]), _room_slug(area)}:
             return entity_id
     return f"assist_satellite.kira_{slug}"
 
@@ -837,14 +826,12 @@ async def vision_screen(body: dict[str, Any]) -> dict[str, Any]:
         "description": description,
         "spoken": spoken,
         "spoken_to": spoken_to,
-        "room": room or None,
         "at": at,
     })
     return {
         "description": description,
         "spoken": spoken,
         "spoken_to": spoken_to,
-        "room": room or None,
         "model": kira.settings.vision_model,
         "at": at,
     }

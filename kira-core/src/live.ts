@@ -302,8 +302,7 @@ export class LiveBackend implements Backend {
           Authorization: `Bearer ${this.config.bridgeToken}`,
           'Content-Type': 'application/json',
         },
-        // The room this panel is in, so the answer is spoken there and not in
-        // the hall by default.
+        // The room this panel is in, so the answer is spoken there.
         body: JSON.stringify({ image, speak, room: this.config.room || undefined }),
         signal: AbortSignal.timeout(60_000),
       });

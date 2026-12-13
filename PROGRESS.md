@@ -5,7 +5,7 @@ Compose stack for a normal Linux box (`compose/ai-box`), and a Fedora bootc
 appliance image for a dedicated box (`appliance/`). Nothing talks to a cloud
 service: no accounts, no API keys, no telemetry.
 
-Last updated: 2026-12-12.
+Last updated: 2026-12-13.
 
 ## How this file is used
 
@@ -1531,6 +1531,25 @@ failure, empty answer); `npm run build` clean (tsc + vite, 534 kB bundle). Not v
 no real vision model was called and no browser was driven, so the capture path, the
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
+
+**2026-12-13 — Trimmed the panel-room stage, and how a second room gets a panel.**
+A second read of the 2026-12-12 change removed what it did not need: the `room` echo in
+the `/api/vision/screen` answer and in the `screen_look` bus event (nothing read it), the
+friendly-name step and the `kira_`-prefix step in the satellite lookup (the naming contract
+fallback returns the same entity id), the mock's room plumbing, a status sentence that
+printed the slug (`said it in the living_room`), one test that the area test already
+covered, and a `.env.example` comment that said a second room needs a second `kira-core`
+service. The lookup is now: entity id as given, area, entity id equal to the room,
+`assist_satellite.kira_<room>`, default satellite.
+
+A second room needs no new service, image or port: the one `kira-core` panel serves every
+screen, so each tablet opens `http://<ai-box>:<DASHBOARD_PORT>/?room=bedroom`. The room is
+read from the address, so nothing is rebuilt. Cost is one cheap tablet or an old phone per
+room, and the tablet needs no speaker: the answer plays on that room's satellite.
+
+Evidence: bridge suite **100 passed** after the trim; panel `npm run build` clean. Not
+verified: no real Home Assistant, so no announce was heard in a room; the panel was not
+opened in a browser.
 
 **2026-12-12 — Look at screen speaks in the panel's room.** The answer was always
 spoken on `KIRA_DEFAULT_SATELLITE` (the hall by default), even on a kitchen panel. The
