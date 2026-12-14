@@ -210,6 +210,16 @@
     flex-wrap: wrap;
   }
 
+  /* The room this panel speaks in. It shows a mistyped ?room= before Look at
+     screen tries to speak there. */
+  .strip__room {
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: rgb(var(--k-ink-rgb) / 0.8);
+  }
+
   .clock {
     font-family: var(--k-font-display);
     font-size: var(--k-text-xl);

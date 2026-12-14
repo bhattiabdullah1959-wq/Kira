@@ -5,7 +5,7 @@ Compose stack for a normal Linux box (`compose/ai-box`), and a Fedora bootc
 appliance image for a dedicated box (`appliance/`). Nothing talks to a cloud
 service: no accounts, no API keys, no telemetry.
 
-Last updated: 2026-12-13.
+Last updated: 2026-12-14.
 
 ## How this file is used
 
@@ -1531,6 +1531,19 @@ failure, empty answer); `npm run build` clean (tsc + vite, 534 kB bundle). Not v
 no real vision model was called and no browser was driven, so the capture path, the
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
+
+**2026-12-14 — The panel shows its room, so a mistyped `?room=` is visible first.**
+The top strip has a small `room <name>` label next to the clock (11 px, same font as the
+other strip labels). It reads the same `config.room` that Look at screen sends, so a typo
+appears before the answer fails to speak, not after. With no room set it reads `room —`.
+Long names stop at 14 rem with an ellipsis, and the tooltip gives the full value and how
+to change it.
+
+Evidence: I opened the panel in a browser at `?room=kitchen` and read the element: text
+`room kitchen`, tooltip `Look at screen speaks in kitchen. Change it with
+?room=<name>.`, 103 px wide at 11 px; without the parameter it reads `room —` with the
+no-room tooltip. `npm run build` clean (tsc + vite, 534.96 kB). Not verified: no real
+Home Assistant, so no announce was heard in a room.
 
 **2026-12-13 — Trimmed the panel-room stage, and how a second room gets a panel.**
 A second read of the 2026-12-12 change removed what it did not need: the `room` echo in

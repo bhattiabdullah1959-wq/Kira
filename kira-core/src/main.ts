@@ -122,8 +122,22 @@ async function chooseBackend(cfg: KiraConfig): Promise<{ backend: Backend; degra
   }
 }
 
+/**
+ * Writes the room this panel speaks in to the top strip, so a mistyped
+ * ?room= shows up before Look at screen tries to speak there.
+ */
+function showPanelRoom(room: string): void {
+  const chip = document.getElementById('panel-room');
+  if (!chip) return;
+  chip.textContent = room ? `room ${room}` : 'room —';
+  chip.title = room
+    ? `Look at screen speaks in ${room}. Change it with ?room=<name>.`
+    : 'No room set. Look at screen uses the default satellite.';
+}
+
 async function start(): Promise<void> {
   config = await loadConfig();
+  showPanelRoom(config.room);
   const lowPower = lowPowerRequested(config);
 
   document.documentElement.dataset.power = lowPower ? 'low' : 'high';
@@ -246,7 +260,7 @@ async function start(): Promise<void> {
 
   // -------------------------------------------------------------- screen look
   // One frame, on request, through the local vision model. The picture is not
-  // stored anywhere; the description is spoken on the default satellite.
+  // stored anywhere; the description is spoken in this panel's room.
   const screenButton = document.getElementById('screen-look') as HTMLButtonElement | null;
 
   screenButton?.addEventListener('click', async () => {
