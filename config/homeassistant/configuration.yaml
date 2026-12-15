@@ -1,8 +1,10 @@
 # KIRA — Home Assistant configuration.
 #
-# Copy the contents into your existing /config/configuration.yaml (do not
-# replace a working config blindly), or copy this whole folder to /config if
-# this is a fresh HA OS install.
+# Merge the contents into your existing /config/configuration.yaml (do not
+# replace a working config blindly). A stock HA OS install starts with
+# `default_config:` (frontend, recorder, automation, MQTT, ...): keep that line
+# in your file. It is not repeated here, because a second `default_config:` key
+# would make the YAML invalid.
 #
 # What must still be done in the UI (it is config-entry / storage, not YAML):
 #   1. Settings > Devices & services > Add integration:

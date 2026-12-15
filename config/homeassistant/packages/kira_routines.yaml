@@ -118,10 +118,9 @@ script:
       - action: media_player.turn_off
         target:
           entity_id: media_player.living_room_tv
-      # Cameras go to alert mode; Frigate's review alerts do the detecting.
-      - action: input_boolean.turn_on
-        target:
-          entity_id: input_boolean.kira_quiet_hours
+      # Quiet hours are left as the household set them: turning them on here
+      # would silence the driveway camera alerts while the house is empty.
+      # Frigate's review alerts do the detecting; no locks or alarm.
 
   kira_cosy:
     alias: KIRA cosy
@@ -169,7 +168,9 @@ template:
       - name: KIRA routines
         unique_id: kira_routines
         icon: mdi:script-text-play
-        state: "{{ states.script | selectattr('attributes.alias', 'defined') | list | count }}"
+        state: >-
+          {{ states.script | selectattr('attributes.alias', 'defined')
+             | selectattr('attributes.alias', 'match', 'KIRA ') | list | count }}
         attributes:
           names: >-
             {{ states.script

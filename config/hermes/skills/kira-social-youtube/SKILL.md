@@ -27,9 +27,9 @@ the only social skill enabled by default, and only as a *read*.
    ```
 
 2. If the answer is `{"blocked": true}`, report the reason once and stop:
-   `social_off` (the household turned social off), `guest_mode`,
-   `read_only` (a write was attempted), `timeout` (no internet), or
-   `rate_limited`.
+   `social_off` (the household turned social off), `guest_mode`, `disabled`
+   (YouTube is not enabled), `read_only` (a write was attempted), `timeout`
+   (no internet), or `rate_capped` (too many requests, wait a minute).
 
 3. Reads return a short text summary. Say what you found and name YouTube as the
    source. Never paste descriptions or comments at length.

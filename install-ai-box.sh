@@ -201,7 +201,6 @@ say "rendering config/hermes/config.yaml from OLLAMA_BASE_URL=${OLLAMA_BASE_URL}
 # set, so hand it the values read above — those already carry the .env defaults.
 OLLAMA_BASE_URL="$OLLAMA_BASE_URL" \
 KIRA_BRAIN_MODEL="$KIRA_BRAIN_MODEL" \
-KIRA_VISION_MODEL="$KIRA_VISION_MODEL" \
 HA_HOST="$HA_HOST" \
   ./scripts/render-hermes-config.sh || die "could not render config/hermes/config.yaml from the template"
 

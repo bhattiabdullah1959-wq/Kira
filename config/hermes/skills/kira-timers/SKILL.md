@@ -25,8 +25,9 @@ the bins out at eight"), and anything that has to be cancelled by description.
 1. **Find the target satellite** so the alert rings in the right room. The
    request usually names it ("kitchen timer"), otherwise use the satellite the
    message came from (`satellite_id` in context).
-2. **Pick the entity.** One `timer.*` helper per room plus a few named ones:
-   `timer.kitchen`, `timer.living_room`, `timer.bedroom`. List them with
+2. **Pick the entity.** One `timer.*` helper per room plus named ones:
+   `timer.kitchen`, `timer.living_room`, `timer.bedroom`, `timer.reminders`.
+   List them with
    `ha_list_entities(domain="timer")` if you are unsure — never invent one.
 3. **Start it.**
    `ha_call_service(domain="timer", service="start", entity_id="timer.kitchen",
@@ -48,10 +49,13 @@ the bins out at eight"), and anything that has to be cancelled by description.
    bedroom satellite. To set one:
    `ha_call_service(domain="input_datetime", service="set_datetime",
    entity_id="input_datetime.kira_alarm_weekday", data={"time": "07:00:00"})`
-   then enable `input_boolean.kira_alarm_enabled`.
-7. **Reminders** with a thing attached: add the item to `todo.kira_reminders`
-   and start `timer.reminders` for the time. Say both facts back: "Reminder at
-   eight — bins."
+   then enable `input_boolean.kira_alarm_enabled`. The weekday helper rings
+   Monday-Friday (`input_datetime.kira_alarm_weekday`); the weekend helper
+   rings Saturday-Sunday (`input_datetime.kira_alarm_weekend`). Ask which one
+   if the household does not say.
+7. **Reminders** with a thing attached: add the item to `todo.kira_todo` (the
+   list from the kira-lists skill) and start `timer.reminders` for the time.
+   Say both facts back: "Reminder at eight — bins."
 
 ## Pitfalls
 

@@ -24,12 +24,13 @@ A single device action is not a routine — use the built-in intents for those.
    (`config/homeassistant/packages/kira_routines.yaml`):
    - `script.kira_morning` — lights up slowly, heating to weekday setpoint,
      weather read out
-   - `script.kira_good_night` — downstairs off, doors checked, alarm armed after
-     confirmation, quiet hours on
+   - `script.kira_good_night` — downstairs lights off, TV off, heating to 17,
+     quiet hours on, bedroom light fades out. No locks or alarm arming.
    - `script.kira_movie_night` — living room to 15%, TV and Jellyfin on, blinds
      down
-   - `script.kira_away` — everything off except fridge/freezer circuits, cameras
-     to alert mode
+   - `script.kira_away` — downstairs lights off, heating to 16, TV off. It does
+     not change quiet hours, so camera alerts can still speak; cameras are
+     always monitored by Frigate.
    - `script.kira_cosy` — warm white, low brightness, no music
    Call it: `ha_call_service(domain="script", service="turn_on",
    entity_id="script.kira_movie_night")` or `script.kira_movie_night` directly.

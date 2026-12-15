@@ -13,8 +13,8 @@ metadata:
 ## When to Use
 
 Anything that is not in local knowledge: news, prices, opening hours, "what is
-X", "look it up", a URL the user pasted. Not for house control — that is
-`kira-house` on the other profile.
+X", "look it up", a URL the user pasted. Not for house control — that is the
+house profile's job.
 
 ## Procedure
 

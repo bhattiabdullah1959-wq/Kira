@@ -24,6 +24,7 @@ automation:
           {{ trigger.payload_json.type == 'new'
              and trigger.payload_json.after.label == 'person'
              and (trigger.payload_json.after.entered_zones | default([]) | length > 0) }}
+      # Must match the camera names in KIRA_CAMERAS in .env.
       - condition: template
         value_template: >-
           {{ trigger.payload_json.after.camera in ['front_door', 'driveway'] }}
@@ -35,10 +36,6 @@ automation:
       # Frigate's snapshot for this event; the bridge can also pull its own.
       snapshot_url: >-
         http://192.168.1.20:5000/api/events/{{ trigger.payload_json.after.id }}/snapshot.jpg
-      target: >-
-        {% set map = {'front_door': 'assist_satellite.kira_hall',
-                      'driveway': 'assist_satellite.kira_kitchen'} %}
-        {{ map.get(camera, 'assist_satellite.kira_hall') }}
       quiet: "{{ is_state('input_boolean.kira_quiet_hours', 'on') }}"
     action:
       # Always describe and record. Speaking is decided by quiet hours below.
@@ -62,10 +59,20 @@ automation:
     trigger:
       - platform: time
         at: input_datetime.kira_alarm_weekday
+        id: weekday
+      - platform: time
+        at: input_datetime.kira_alarm_weekend
+        id: weekend
     condition:
       - condition: state
         entity_id: input_boolean.kira_alarm_enabled
         state: "on"
+      # The weekday helper rings Monday-Friday, the weekend helper Saturday-Sunday.
+      - condition: template
+        value_template: >-
+          {% set weekday = now().weekday() < 5 %}
+          {{ (trigger.id == 'weekday' and weekday)
+             or (trigger.id == 'weekend' and not weekday) }}
     action:
       - action: script.kira_announce
         data:

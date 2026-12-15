@@ -1532,6 +1532,39 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Full review, stage 4: Home Assistant and Hermes config.**
+- Wake alarm: `kira_alarm_weekend` existed but was not a trigger, while the
+  weekday helper rang every day. The automation now has two time triggers
+  (`weekday`/`weekend` ids) and a condition that lets weekday ring Mon–Fri and
+  weekend ring Sat–Sun.
+- "timer ten minutes": the intent did `minutes | int` on a text slot ("ten" became
+  0 s) and the speech read "Timer, ten minutes." The intent maps number words
+  one…sixty to digits and lets digits pass through. The self-referential fixed
+  slots (`minutes: "{minutes}"`, `message: "{message}"`) were removed.
+- `kira_away` turned quiet hours on as a crude away marker, which would silence
+  driveway camera alerts while out. Removed. The routines skill now describes
+  `kira_good_night` and `kira_away` as the scripts actually are (no locks, no
+  alarm arming); good-night speech no longer says "Locking the house down".
+- `kira_core`: added `timer.living_room`, `timer.bedroom`, `timer.reminders`
+  (referenced by the skills, never defined). `docs/home-assistant.md` now says
+  how to add the Local To-do `Kira Todo` (`todo.kira_todo`); the lists skill asks
+  the agent to discover todo entities before using one.
+- `sensor.kira_routines` counted every script while its names attribute listed
+  only KIRA ones; the count now uses the same filter.
+- `configuration.yaml` header no longer claims a fresh HA OS copy works without
+  `default_config:`; it explains merging and keeping HA's own line.
+- Hermes: removed the unused `${KIRA_VISION_MODEL}` from the template,
+  renderer and installer. Skills: `kira-web` dead `kira-house` ref, camera-alerts
+  dead `KIRA_BRIDGE_URL` ref, YouTube `rate_limited` → `rate_capped` + `disabled`,
+  timers/lists aligned with the real entities.
+
+Evidence: all six HA YAML files load; Jinja renders checked (`ten`/`twenty`/`15`
+timer → `00:10:00`/`00:20:00`/`00:15:00`, alarm condition for Mon/Sat × both
+trigger ids, routine count 2 of 4 fake scripts, no self-referential slots);
+`make -C appliance check` exit 0; `bash -n install-ai-box.sh` ok. Not verified:
+no live HA instance, Hassil matching not run, retry against real renderer not run
+beyond lint.
+
 **2026-12-15 — Full review, stage 3: web, social, music and library layers.**
 - Social: confirmation expiry parsed the UTC `asked_at` with `time.mktime` (local
   time), so in Europe/Berlin a fresh "yes" was declined as expired and in New York

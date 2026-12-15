@@ -13,7 +13,7 @@ KiraMorning:
 
 KiraGoodNight:
   speech:
-    text: "Good night. Locking the house down."
+    text: "Good night. Settling the house down."
   action:
     - action: script.kira_good_night
 
@@ -93,12 +93,31 @@ KiraAnnounceAll:
         message: "{{ message }}"
         target: all
 
+# "timer ten minutes" arrives as text in `minutes`, so number words are mapped
+# to digits here; plain digits pass through unchanged.
 KiraTimerQuick:
   speech:
-    text: "Timer, {{ minutes }} minutes."
+    text: >-
+      {% set words = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
+                      'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
+                      'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14,
+                      'fifteen': 15, 'sixteen': 16, 'seventeen': 17, 'eighteen': 18,
+                      'nineteen': 19, 'twenty': 20, 'twenty five': 25, 'thirty': 30,
+                      'forty': 40, 'forty five': 45, 'fifty': 50, 'sixty': 60} %}
+      {% set n = words.get(minutes | string | lower | trim, minutes) %}
+      Timer, {{ n }} minutes.
   action:
+    - variables:
+        amount: >-
+          {% set words = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
+                          'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
+                          'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14,
+                          'fifteen': 15, 'sixteen': 16, 'seventeen': 17, 'eighteen': 18,
+                          'nineteen': 19, 'twenty': 20, 'twenty five': 25, 'thirty': 30,
+                          'forty': 40, 'forty five': 45, 'fifty': 50, 'sixty': 60} %}
+          {{ words.get(minutes | string | lower | trim, minutes) | int }}
     - action: timer.start
       target:
         entity_id: timer.kitchen
       data:
-        duration: "{{ '%02d:%02d:00' | format(minutes | int // 60, minutes | int % 60) }}"
+        duration: "{{ '%02d:%02d:00' | format(amount | int // 60, amount | int % 60) }}"

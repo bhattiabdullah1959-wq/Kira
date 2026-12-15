@@ -56,6 +56,13 @@ Rename the entity ids in the packages to yours (`light.bedroom_ceiling`,
 references a missing entity fails to load as a whole, so delete blocks you do not
 have before the first restart.
 
+The `kira_core` package creates the four timers the skills use
+(`timer.kitchen`, `timer.living_room`, `timer.bedroom`, `timer.reminders`).
+For the to-do lists: `todo.shopping_list` ships with Home Assistant; add
+**Settings → Devices & services → Add integration → Local To-do**, name it
+`Kira Todo`, and its entity id is `todo.kira_todo`. If you give it another
+name, rename the entity id or the skills will fall back to the list they find.
+
 Then **Settings → System → Restart → Check configuration**.
 
 ## 3. Voice services (Wyoming)

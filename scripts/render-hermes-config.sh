@@ -19,10 +19,8 @@ cd "$ROOT"
 
 OLLAMA_BASE_URL="${OLLAMA_BASE_URL:-$(env_val OLLAMA_BASE_URL)}"
 KIRA_BRAIN_MODEL="${KIRA_BRAIN_MODEL:-$(env_val KIRA_BRAIN_MODEL)}"
-KIRA_VISION_MODEL="${KIRA_VISION_MODEL:-$(env_val KIRA_VISION_MODEL)}"
 HA_HOST="${HA_HOST:-$(env_val HA_HOST)}"
 KIRA_BRAIN_MODEL="${KIRA_BRAIN_MODEL:-hermes3:8b-64k}"
-KIRA_VISION_MODEL="${KIRA_VISION_MODEL:-qwen2.5vl:7b}"
 HA_HOST="${HA_HOST:-192.168.1.10}"
 
 TEMPLATE="config/hermes/config.yaml.tmpl"
@@ -42,14 +40,13 @@ command -v envsubst >/dev/null 2>&1 || {
 # Single quotes on purpose: these are the placeholder names envsubst looks for,
 # not shell expansions to perform here.
 # shellcheck disable=SC2016
-SUBST='${OLLAMA_BASE_URL} ${KIRA_BRAIN_MODEL} ${KIRA_VISION_MODEL} ${HA_HOST}'
+SUBST='${OLLAMA_BASE_URL} ${KIRA_BRAIN_MODEL} ${HA_HOST}'
 
 # envsubst is a separate process and only sees exported values, so hand it the
-# four template variables explicitly — sourcing .env used to export them all.
+# three template variables explicitly — sourcing .env used to export them all.
 render() { # render TEMPLATE TARGET
   OLLAMA_BASE_URL="$OLLAMA_BASE_URL" \
     KIRA_BRAIN_MODEL="$KIRA_BRAIN_MODEL" \
-    KIRA_VISION_MODEL="$KIRA_VISION_MODEL" \
     HA_HOST="$HA_HOST" \
     envsubst "$SUBST" <"$1" >"$2"
   chmod 600 "$2"

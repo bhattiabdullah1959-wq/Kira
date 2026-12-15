@@ -50,10 +50,23 @@ input_datetime:
     icon: mdi:alarm
 
 # The quick timer sentence (intent_script KiraTimerQuick) starts timer.kitchen.
+# The Hermes skills kira-timers and kira-lists refer to the other three.
 timer:
   kitchen:
     name: KIRA kitchen timer
     icon: mdi:timer-outline
+    restore: true
+  living_room:
+    name: KIRA living room timer
+    icon: mdi:timer-outline
+    restore: true
+  bedroom:
+    name: KIRA bedroom timer
+    icon: mdi:timer-outline
+    restore: true
+  reminders:
+    name: KIRA reminders
+    icon: mdi:bell-outline
     restore: true
 
 # ---------------------------------------------------------------- the bridge

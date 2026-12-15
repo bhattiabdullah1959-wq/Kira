@@ -95,14 +95,11 @@ intents:
           - "announce to the kitchen {message}"
         slots:
           room: assist_satellite.kira_kitchen
-          message: "{message}"
   KiraAnnounceAll:
     data:
       - sentences:
           - "announce {message}"
           - "tell everyone {message}"
-        slots:
-          message: "{message}"
 
   # ------------------------------------------------------------- timer shortcuts
   # HA's built-in timer intents already cover "set a timer for ten minutes".
@@ -111,5 +108,3 @@ intents:
     data:
       - sentences:
           - "timer {minutes} minutes"
-        slots:
-          minutes: "{minutes}"

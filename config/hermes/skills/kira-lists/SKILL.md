@@ -17,11 +17,15 @@ clear the shopping list, do we need milk.
 
 ## Procedure
 
-1. **Choose the list.** Two lists, both Home Assistant `todo` entities:
-   - `todo.shopping_list` — food and household
-   - `todo.kira_todo` — everything else
-   If the household says "my list" without naming it, shopping wins for food
-   words, otherwise use `todo.kira_todo` and say which one you used.
+1. **Choose the list.** Two Home Assistant `todo` entities:
+   - `todo.shopping_list` — food and household (ships with Home Assistant)
+   - `todo.kira_todo` — everything else. It is the **Local To-do** integration
+     named "Kira Todo"; `docs/home-assistant.md` step 2 explains how to add it.
+   Call `ha_list_entities(domain="todo")` first. If `todo.kira_todo` is not
+   there, use the list that exists and say which one you used; never invent
+   an entity id. If the household says "my list" without naming it, shopping
+   wins for food words, otherwise use `todo.kira_todo` and say which one you
+   used.
 2. **Add.** `ha_call_service(domain="todo", service="add_item",
    entity_id="todo.shopping_list", data={"item": "milk"})`
    Keep the item short and lower-case-ish: "milk", "batteries AA", not

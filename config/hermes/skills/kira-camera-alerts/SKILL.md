@@ -21,15 +21,15 @@ on-demand checks.
 ## Procedure
 
 1. **Read the recent events.** The bridge records every described event at
-   `GET http://kira-bridge:8787/api/cameras/events` (the bridge host from
-   `KIRA_BRIDGE_URL`). If you have no HTTP tool, ask Home Assistant instead:
+   `GET http://kira-bridge:8787/api/cameras/events` (the bridge container on
+   the compose network). If you have no HTTP tool, ask Home Assistant instead:
    `ha_get_state("sensor.kira_last_camera_event")` — the intruder automation
    keeps it updated with camera, time and description.
 2. **On-demand check.** Run the snapshot + describe script:
    `ha_call_service(domain="script", service="kira_check_camera",
    entity_id="script.kira_check_camera", data={"camera": "front_door"})`
-   It takes a snapshot, sends it to the bridge, and the bridge answers with a
-   description. The script stores the answer in
+   It sends the camera's latest frame to the bridge, and the bridge answers
+   with a description. The script stores the answer in
    `sensor.kira_last_camera_event`; read it back after a few seconds and speak
    the short version.
 3. **Answer from evidence only.** If the latest event is older than the question
