@@ -1532,6 +1532,26 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Cleanup pass over today's commits (no behaviour change).**
+- compose: the NVIDIA reservation was copied into both `ollama` and `bridge`; it is now
+  one `x-gpu: &gpu` anchor merged with `<<: [*restart, *gpu]`.
+- `status.py`: dropped the `shutil.which("nvidia-smi")` guard (`subprocess.run` raises
+  `FileNotFoundError`, which the existing `OSError` catch handles), simplified the
+  first-line read in `_parse_nvidia_smi`, and call `ollama.up()` directly in the gather.
+- `store.py`: removed the duplicate `PRAGMA foreign_keys = ON` from `SCHEMA`;
+  `_connect()` sets it on every connection, including the one that runs `SCHEMA`.
+- HA `kira_announce_go`: the mute check and announce action were copied for the `all`
+  and single-target branches; one `repeat` now loops over a `for_each` that renders every
+  available satellite for `all` and `[target]` otherwise.
+- `docs/wake-word.md`: says the log ends with `Ready` instead of "discover kira";
+  `docs/home-assistant.md` wraps the long compose line; the docker stub comment is shorter.
+
+Evidence: bridge suite 105 passed; `make -C appliance check` exit 0 (21 shell files linted,
+54 stub runs); compose parses with both `ollama` and `bridge` carrying the GPU reservation;
+HA YAML parses and every template compiles; `for_each` renders a list for `all` and
+`[target]` for one entity; the mute template gives False for muted kitchen and True for
+hall and garage. Not verified: no Docker or Home Assistant here.
+
 **2026-12-15 — Review fixes: compose `--env-file`, blank `KIRA_HOST`, off-loop GPU read.**
 A second read of the day's diff found four small problems, all fixed:
 - Every `docker compose -f compose/ai-box/docker-compose.yml ...` example (README.md,
@@ -1561,8 +1581,9 @@ verified: no wake-word container was run.
 
 **2026-12-15 — The system card can show the RTX 3060 now.** `gpu_metrics()` only read AMD's
 sysfs (`/sys/class/drm/card*/device/gpu_busy_percent`), so on the specified NVIDIA box the
-panel's gpu and vram rows were always n/a or — (temp is the host CPU sensor and was unaffected). It now asks `nvidia-smi --query-gpu=...`
-when the binary is present and keeps the AMD sysfs path as fallback; `bridge` in
+panel's gpu and vram rows were always n/a or — (temp is the host CPU sensor and
+was unaffected). It now asks `nvidia-smi --query-gpu=...` when the binary is present
+and keeps the AMD sysfs path as fallback; `bridge` in
 `compose/ai-box/docker-compose.yml` gets the same NVIDIA reservation as Ollama, with
 `NVIDIA_DRIVER_CAPABILITIES=utility,compute` so nvidia-smi is mounted into the container.
 

@@ -17,7 +17,6 @@ from typing import Any, Iterable
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS pipeline_runs (
   id              TEXT PRIMARY KEY,
@@ -207,8 +206,8 @@ class Store:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
-        # Per-connection in SQLite. SCHEMA's PRAGMA only covered the one
-        # connection that created the tables, so runtime deletes never cascaded.
+        # SQLite sets foreign keys per connection, so every connection turns
+        # them on: without it ON DELETE CASCADE never ran.
         conn.execute("PRAGMA foreign_keys = ON")
         return conn
 

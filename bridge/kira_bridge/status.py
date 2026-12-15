@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import glob
 import os
-import shutil
 import subprocess
 from typing import Any
 
@@ -82,8 +81,10 @@ def host_metrics() -> dict[str, Any]:
 
 def _parse_nvidia_smi(stdout: str) -> dict[str, Any] | None:
     """One CSV line from nvidia-smi: utilization, temp, memory used/total, name."""
-    line = (stdout or "").strip().splitlines()[0] if (stdout or "").strip() else ""
-    parts = [part.strip() for part in line.split(",")]
+    lines = (stdout or "").strip().splitlines()
+    if not lines:
+        return None
+    parts = [part.strip() for part in lines[0].split(",")]
     if len(parts) < 5:
         return None
     try:
@@ -99,8 +100,6 @@ def _parse_nvidia_smi(stdout: str) -> dict[str, Any] | None:
 
 def _nvidia_metrics() -> dict[str, Any] | None:
     """NVIDIA via nvidia-smi when the container has the driver utilities."""
-    if not shutil.which("nvidia-smi"):
-        return None
     try:
         proc = subprocess.run(
             ["nvidia-smi",
@@ -159,7 +158,6 @@ async def collect(
     models_task = ollama.loaded_models()
     hermes_task = hermes.healthy()
     ha_task = ha.api_ok()
-    ollama_up_task = ollama.up()
     # nvidia-smi is a subprocess (100-500 ms); keep it off the event loop so a
     # status refresh cannot stall an in-flight conversation request.
     gpu_task = asyncio.to_thread(gpu_metrics)
@@ -169,7 +167,7 @@ async def collect(
     satellite_task = _satellites(ha)
 
     models, (hermes_ok, caps), ha_ok, ollama_ok, gpu, wyoming_ok, satellites = await asyncio.gather(
-        models_task, hermes_task, ha_task, ollama_up_task, gpu_task, wyoming_task, satellite_task
+        models_task, hermes_task, ha_task, ollama.up(), gpu_task, wyoming_task, satellite_task
     )
     # Look services up by name, not by position: KIRA_WYOMING may list them in
     # any order, and indexing put the panel's Whisper/Piper/Wake lights on the

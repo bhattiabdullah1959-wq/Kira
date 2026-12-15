@@ -51,10 +51,9 @@ simple one works):
    docker compose --env-file .env -f compose/ai-box/docker-compose.yml logs -f openwakeword
    ```
 
-   You should see it discover `kira` (2.1.0 logs `Ready`; the old `--preload-model` flag is
-   gone because that version ignores it). If it says the model is missing, the file
-   name and the model's internal name must both be `kira` — openWakeWord uses the
-   `.tflite` filename as the model name.
+   The log should end with `Ready`; the model is picked up from `/custom` at start-up.
+   If it says the model is missing, the file name and the model's internal name must
+   both be `kira` — openWakeWord uses the `.tflite` filename as the model name.
 
 7. For each satellite, either copy the same file to `~/kira.tflite` before
    running the installer, or let the satellite use the AI box's wake service:

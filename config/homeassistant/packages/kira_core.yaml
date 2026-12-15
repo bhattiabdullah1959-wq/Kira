@@ -173,42 +173,29 @@ script:
       # A muted room is skipped: the panel's Mute button flips
       # input_boolean.kira_dnd_<room>, and assist_satellite.kira_<room> is that
       # room's speaker. A room with no such boolean is not muted.
-      - choose:
-          - conditions:
-              - condition: template
-                value_template: "{{ target == 'all' }}"
-            sequence:
-              - repeat:
-                  for_each: >-
-                    {{ states.assist_satellite
-                       | selectattr('state', 'ne', 'unavailable')
-                       | map(attribute='entity_id') | list }}
+      # "all" means every available satellite; anything else is one entity.
+      - repeat:
+          for_each: >-
+            {% if target == 'all' %}
+              {{ states.assist_satellite
+                 | selectattr('state', 'ne', 'unavailable')
+                 | map(attribute='entity_id') | list }}
+            {% else %}
+              {{ [target] }}
+            {% endif %}
+          sequence:
+            - choose:
+                - conditions:
+                    - condition: template
+                      value_template: >-
+                        {% set room = repeat.item.split('.')[-1] | replace('kira_', '', 1) %}
+                        {{ not is_state('input_boolean.kira_dnd_' ~ room, 'on') }}
                   sequence:
-                    - choose:
-                        - conditions:
-                            - condition: template
-                              value_template: >-
-                                {% set room = repeat.item.split('.')[-1] | replace('kira_', '', 1) %}
-                                {{ not is_state('input_boolean.kira_dnd_' ~ room, 'on') }}
-                          sequence:
-                            - action: assist_satellite.announce
-                              target:
-                                entity_id: "{{ repeat.item }}"
-                              data:
-                                message: "{{ message }}"
-        default:
-          - choose:
-              - conditions:
-                  - condition: template
-                    value_template: >-
-                      {% set room = target.split('.')[-1] | replace('kira_', '', 1) %}
-                      {{ not is_state('input_boolean.kira_dnd_' ~ room, 'on') }}
-                sequence:
-                  - action: assist_satellite.announce
-                    target:
-                      entity_id: "{{ target }}"
-                    data:
-                      message: "{{ message }}"
+                    - action: assist_satellite.announce
+                      target:
+                        entity_id: "{{ repeat.item }}"
+                      data:
+                        message: "{{ message }}"
 
   kira_set_brain:
     alias: KIRA set brain
