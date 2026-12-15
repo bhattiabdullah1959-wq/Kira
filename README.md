@@ -96,7 +96,7 @@ default CPU detector leaves the GPU to Ollama.
 ```
 compose/ai-box/       Ollama, Hermes, bridge, Frigate, Wyoming services, panel
 compose/ha-box/       HA OS add-on notes + a Debian/Docker variant
-config/hermes/        config template, KIRA persona (SOUL.md), six skills
+config/hermes/        config template, KIRA persona (SOUL.md), ten skills
 config/aliases.yaml   one household-owned list of room and device names
 config/homeassistant/ Assist wiring: packages, sentences, routines, intruder alert
 config/frigate/       cameras, person detection, snapshots
@@ -300,10 +300,11 @@ docker exec kira-ollama ollama ps  # model loaded, context, GPU/CPU split
 
 ## What is verified, and what is not
 
-Built and tested here: the bridge's routing, auth and degradation paths (89
+Built and tested here: the bridge's routing, auth and degradation paths (104
 Python tests), the panel's TypeScript build, and its rendered layout, console
 cleanliness and accessibility in a headless browser at desktop and phone widths.
-The theme passes WCAG AA on every text pair.
+The theme passes WCAG AA on every text pair. The default Piper voice was
+synthesised through a real `wyoming-piper 2.5.4` server over the Wyoming protocol.
 
 Not verified here, because it needs the physical devices: the wake word on real
 microphones, Whisper/Piper latency on your CPU, CUDA model load times, the

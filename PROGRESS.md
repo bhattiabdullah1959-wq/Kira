@@ -1532,6 +1532,18 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — `KIRA_MEDIA_PLAYERS` now has the shape the bridge parses.** The example
+in `.env.example` was a comma list, but `config.py` reads it with `_json_map`, so the
+documented value was silently ignored and the fallback players were used.
+`.env.example` now shows the JSON object keyed by room slug (single-quoted, like
+`KIRA_ALERT_MAP`), `docs/home-assistant.md` says the same, and the media skill lists
+the defaults that actually exist (`media_player.living_room_tv`,
+`media_player.kitchen_speaker`). Also corrected in README: the test count (104) and
+the skill count (ten); the duplicated `make -C appliance check` line is gone from the
+Commands block. Evidence: the quoted value read back through `scripts/env.sh` and
+`json.loads` gives a two-key dict with the expected room slugs. Not verified: no real
+Home Assistant media player here.
+
 **2026-12-15 — Home Assistant packages: muting works, the quick timer exists, the camera description is not overwritten, and KIRA_HOST is rendered in.**
 Four defects in `config/homeassistant/` as shipped:
 
@@ -2180,10 +2192,9 @@ Notes on the non-container pins:
 ## Commands
 
 ```bash
-make -C appliance check          # guards + the stub verdict suite; no build, no root
+make -C appliance check          # guards, the stub verdict suite, and lint of 21 files (appliance/ + scripts/) with shellcheck 0.11.0 and shfmt 3.14.1; `STRICT=1` fails if missing
 make -C appliance test           # just the stub verdict suite (appliance/test/run.sh)
-make -C appliance check          # also lints 21 files (appliance/ + scripts/) with shellcheck 0.11.0
-make -C appliance mutants        #   and shfmt 3.14.1; `STRICT=1` fails if missing. Then 13 sabotages, ~70 s
+make -C appliance mutants        # 13 sabotages, ~70 s
 make -C appliance image          # build the image (rootful podman, several GB)
 make -C appliance qcow2          # convert to output/qcow2/disk.qcow2
 make -C appliance run            # boot it in QEMU (throwaway overlay)

@@ -18,8 +18,9 @@ there is no streaming service, so "play something on Spotify" gets an honest no.
 
 ## Procedure
 
-1. **Pick the player.** Configured players (from `KIRA_MEDIA_PLAYERS`):
-   `media_player.living_room_tv`, `media_player.jellyfin_living_room`.
+1. **Pick the player.** Configured players (from `KIRA_MEDIA_PLAYERS`, a JSON
+   object keyed by room slug; the defaults are `living_room` →
+   `media_player.living_room_tv` and `kitchen` → `media_player.kitchen_speaker`).
    List with `ha_list_entities(domain="media_player")`. Match the room named, else
    the last active player from `ha_get_state`.
 2. **Transport.**

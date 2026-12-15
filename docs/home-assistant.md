@@ -183,7 +183,9 @@ Devices & services → **Add integration** → Jellyfin → the media player app
 Two things make voice control reliable:
 
 - Rename the media player to something KIRA can guess, and put it in
-  `KIRA_MEDIA_PLAYERS`.
+  `KIRA_MEDIA_PLAYERS` in `.env` as a JSON object keyed by room slug, for example
+  `KIRA_MEDIA_PLAYERS='{"living_room":"media_player.living_room_tv"}'` (keep the
+  single quotes, the same way as `KIRA_ALERT_MAP`). A comma list is not parsed.
 - Create `script.kira_play_<name>` shortcuts for the handful of things you
   actually watch. `media_player.play_media` against Jellyfin is integration-
   specific and hit-and-miss for browsing; a script per favourite always works.
