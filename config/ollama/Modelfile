@@ -1,6 +1,6 @@
 # KIRA brain: hermes3:8b with the context window Hermes Agent needs.
 #
-#   docker compose -f compose/ai-box/docker-compose.yml \
+#   docker compose --env-file .env -f compose/ai-box/docker-compose.yml \
 #     exec -T ollama ollama create hermes3:8b-64k -f /kira/Modelfile
 #
 # Why: Ollama defaults to a 2048-token context. Hermes' system prompt plus tool

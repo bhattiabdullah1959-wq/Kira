@@ -1532,6 +1532,23 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Review fixes: compose `--env-file`, blank `KIRA_HOST`, off-loop GPU read.**
+A second read of the day's diff found four small problems, all fixed:
+- Every `docker compose -f compose/ai-box/docker-compose.yml ...` example (README.md,
+  `docs/home-assistant.md`, `docs/wake-word.md`, `docs/web-social-library.md`, `docs/ollama.md`,
+  `config/ollama/Modelfile`, the compose header) ran from the repo root without `--env-file .env`.
+  Compose takes the project directory from the compose file (`compose/ai-box`), so it would fail
+  on `${KIRA_HERMES_KEY:?...}`. All now pass `--env-file .env`.
+- `install-ha-box.sh`: with `KIRA_HOST=` empty, my earlier substitution wrote the placeholder
+  `<ai-box>` into staged URLs. It now warns and leaves the example IP.
+- `bridge/kira_bridge/status.py`: `nvidia-smi` ran synchronously in the event loop; it now runs
+  in `asyncio.to_thread` inside the existing `asyncio.gather`.
+- README test count 104 -> 105; `docs/wake-word.md` no longer says `preload`.
+
+Evidence: bridge suite 105 passed; `make -C appliance check` exit 0 (21 shell files linted, 54
+stub runs); `bash -n` and `shellcheck -S warning` clean on `install-ha-box.sh`. Not verified:
+no compose run (no Docker here), no real HA box.
+
 **2026-12-15 — Dropped the wake-word flag that does nothing.** Both the compose command and
 the satellite installer passed `--preload-model kira` to
 `rhasspy/wyoming-openwakeword:2.1.0`. In v2.1.0 the option is marked deprecated and never
@@ -1544,16 +1561,17 @@ verified: no wake-word container was run.
 
 **2026-12-15 — The system card can show the RTX 3060 now.** `gpu_metrics()` only read AMD's
 sysfs (`/sys/class/drm/card*/device/gpu_busy_percent`), so on the specified NVIDIA box the
-panel's gpu/vram/temp rows were always n/a or —. It now asks `nvidia-smi --query-gpu=...`
+panel's gpu and vram rows were always n/a or — (temp is the host CPU sensor and was unaffected). It now asks `nvidia-smi --query-gpu=...`
 when the binary is present and keeps the AMD sysfs path as fallback; `bridge` in
 `compose/ai-box/docker-compose.yml` gets the same NVIDIA reservation as Ollama, with
 `NVIDIA_DRIVER_CAPABILITIES=utility,compute` so nvidia-smi is mounted into the container.
 
 Evidence: suite **105 passed** (new `_parse_nvidia_smi` case: real line parses, empty and
 `N/A` lines give None); compose re-parsed with PyYAML, bridge now carries the deploy block
-and the capabilities env. Not verified: no NVIDIA GPU or container tool here, so nvidia-smi
-inside the bridge container has not been seen working; if the bind-mount does not provide
-it, the panel keeps showing n/a exactly as before.
+and the capabilities env; the call runs in `asyncio.to_thread` so nvidia-smi cannot stall the
+status fetch. Not verified: no NVIDIA GPU or container tool here, so nvidia-smi inside the
+bridge container has not been seen working; if the bind-mount does not provide it, the panel
+keeps showing n/a exactly as before.
 
 **2026-12-15 — `kira models` warms the brain with host curl too.** The appliance's own model
 command still ran `docker compose exec -T ollama curl ...`, which fails on the Ollama image

@@ -160,13 +160,16 @@ async def collect(
     hermes_task = hermes.healthy()
     ha_task = ha.api_ok()
     ollama_up_task = ollama.up()
+    # nvidia-smi is a subprocess (100-500 ms); keep it off the event loop so a
+    # status refresh cannot stall an in-flight conversation request.
+    gpu_task = asyncio.to_thread(gpu_metrics)
     wyoming_task = asyncio.gather(
         *[wyoming_describe(address) for address in settings.wyoming.values()]
     )
     satellite_task = _satellites(ha)
 
-    models, (hermes_ok, caps), ha_ok, ollama_ok, wyoming_ok, satellites = await asyncio.gather(
-        models_task, hermes_task, ha_task, ollama_up_task, wyoming_task, satellite_task
+    models, (hermes_ok, caps), ha_ok, ollama_ok, gpu, wyoming_ok, satellites = await asyncio.gather(
+        models_task, hermes_task, ha_task, ollama_up_task, gpu_task, wyoming_task, satellite_task
     )
     # Look services up by name, not by position: KIRA_WYOMING may list them in
     # any order, and indexing put the panel's Whisper/Piper/Wake lights on the
@@ -200,7 +203,7 @@ async def collect(
 
     return {
         "host": host_metrics(),
-        "gpu": gpu_metrics(),
+        "gpu": gpu,
         "ollama": {"models": loaded, "brain_loaded": brain_loaded,
                    "brain_model": settings.brain_model, "vision_model": settings.vision_model},
         "hermes": {"up": hermes_ok, "model": (caps or {}).get("model"),

@@ -2,7 +2,8 @@
 # Bulk media and Frigate recordings live on the 4 TB HDD; the OS, models and
 # Frigate database stay on the NVMe.
 #
-#   cd compose/ai-box && docker compose up -d
+#   docker compose --env-file .env -f compose/ai-box/docker-compose.yml up -d
+#   (from the repo root; --env-file is needed for ${VAR} interpolation)
 #
 # Everything here is local. No service needs an API key, an account or an
 # internet connection at runtime (the internet is only used once, to pull

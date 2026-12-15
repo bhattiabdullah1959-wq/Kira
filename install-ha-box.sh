@@ -51,7 +51,9 @@ cp -r config/homeassistant/. "$STAGE/"
 # The packages build bridge and Frigate URLs with the example AI-box address.
 # Render the real KIRA_HOST into the staged copies so a box on another address
 # does not have to hand-edit every YAML file. Only staging is changed.
-if [ "$KIRA_HOST" != "192.168.1.20" ]; then
+if [ "$KIRA_HOST" = "<ai-box>" ]; then
+  warn "KIRA_HOST is empty in .env; the staged YAML keeps the example 192.168.1.20"
+elif [ "$KIRA_HOST" != "192.168.1.20" ]; then
   safe_host="${KIRA_HOST//&/\\&}"
   find "$STAGE" -type f -name '*.yaml' -exec sed -i "s|192\.168\.1\.20|${safe_host}|g" {} +
   say "rendered KIRA_HOST=${KIRA_HOST} into the staged YAML"

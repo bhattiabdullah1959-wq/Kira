@@ -25,7 +25,7 @@ Copy it into `.env` as `HASS_TOKEN`, then:
 
 ```bash
 ./scripts/render-hermes-config.sh          # uses HA_HOST
-docker compose -f compose/ai-box/docker-compose.yml up -d hermes bridge
+docker compose --env-file .env -f compose/ai-box/docker-compose.yml up -d hermes bridge
 ./scripts/healthcheck.sh
 ```
 
@@ -134,7 +134,7 @@ Piper catalog (a voice asked for by name is downloaded on first use).
   `en_GB-alba-medium`, `en_GB-jenny_dioco-medium` or `en_GB-cori-high` for UK English,
   or `en_US-lessac-high` for the default voice at higher quality.
 - To change it: set `PIPER_VOICE=en_GB-alba-medium` in `.env`, run
-  `docker compose -f compose/ai-box/docker-compose.yml up -d piper`, and pick the same
+  `docker compose --env-file .env -f compose/ai-box/docker-compose.yml up -d piper`, and pick the same
   voice in the Piper text-to-speech entry of the KIRA Assist pipeline.
 - Check it is up: `./scripts/healthcheck.sh` shows `piper OK tcp 10200`, and
   `printf '{"type":"describe"}\n' | nc -w 2 <ai-box> 10200` lists the voices.

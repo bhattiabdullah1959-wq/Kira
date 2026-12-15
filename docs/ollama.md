@@ -59,7 +59,7 @@ PARAMETER num_ctx 65536
 and `install-ai-box.sh` creates the model:
 
 ```bash
-docker compose -f compose/ai-box/docker-compose.yml \
+docker compose --env-file .env -f compose/ai-box/docker-compose.yml \
   exec -T ollama ollama create hermes3:8b-64k -f /kira/Modelfile
 ```
 
@@ -86,7 +86,7 @@ If answers crawl:
 
 ```bash
 # 32k is still far above the 2048 default and fits with more headroom.
-docker compose -f compose/ai-box/docker-compose.yml exec -T ollama \
+docker compose --env-file .env -f compose/ai-box/docker-compose.yml exec -T ollama \
   sh -c 'sed -i "s/num_ctx 65536/num_ctx 32768/" /kira/Modelfile'
 # then re-create hermes3:8b-64k from the edited file and restart hermes
 ```

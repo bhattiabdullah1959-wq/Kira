@@ -19,7 +19,7 @@ gate; no model calls the internet, a social API or a media source directly.
 1. `openssl rand -hex 32` → `SEARXNG_SECRET` in `.env`.
 2. `KIRA_RESEARCH_KEY` in `.env` (any long random string). The research profile
    uses it; the house profile never sees it.
-3. `docker compose -f compose/ai-box/docker-compose.yml up -d searxng chromium hermes-research`.
+3. `docker compose --env-file .env -f compose/ai-box/docker-compose.yml up -d searxng chromium hermes-research`.
 4. `KIRA_JELLYFIN_URL` and `KIRA_JELLYFIN_API_KEY` for library scans.
 5. Mount the 4 TB disk at `KIRA_MEDIA_ROOT` (default `/srv/media`). Compose
    bind-mounts `$KIRA_MEDIA_ROOT/drop` and `$KIRA_MEDIA_ROOT/music`; for a local

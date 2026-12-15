@@ -47,11 +47,12 @@ simple one works):
 6. Restart the wake service so it picks the model up:
 
    ```bash
-   docker compose -f compose/ai-box/docker-compose.yml restart openwakeword
-   docker compose -f compose/ai-box/docker-compose.yml logs -f openwakeword
+   docker compose --env-file .env -f compose/ai-box/docker-compose.yml restart openwakeword
+   docker compose --env-file .env -f compose/ai-box/docker-compose.yml logs -f openwakeword
    ```
 
-   You should see it preload `kira`. If it says the model is missing, the file
+   You should see it discover `kira` (2.1.0 logs `Ready`; the old `--preload-model` flag is
+   gone because that version ignores it). If it says the model is missing, the file
    name and the model's internal name must both be `kira` — openWakeWord uses the
    `.tflite` filename as the model name.
 

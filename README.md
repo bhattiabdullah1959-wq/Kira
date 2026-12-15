@@ -136,7 +136,7 @@ KIRA has no wake word until you train one (about an hour, free Colab GPU):
 
 ```bash
 cp ~/Downloads/kira.tflite config/wakeword/kira.tflite
-docker compose -f compose/ai-box/docker-compose.yml restart openwakeword
+docker compose --env-file .env -f compose/ai-box/docker-compose.yml restart openwakeword
 ```
 
 ### 3. Home Assistant
@@ -253,8 +253,8 @@ announcements. Only open-ended conversation is off, and the panel says so.
 
 ```bash
 ./scripts/healthcheck.sh           # read-only; checks bridge, Ollama, Hermes, HA, voice services, wake model
-docker compose -f compose/ai-box/docker-compose.yml logs -f bridge
-docker compose -f compose/ai-box/docker-compose.yml logs -f hermes
+docker compose --env-file .env -f compose/ai-box/docker-compose.yml logs -f bridge
+docker compose --env-file .env -f compose/ai-box/docker-compose.yml logs -f hermes
 docker exec kira-ollama ollama ps  # model loaded, context, GPU/CPU split
 ```
 
@@ -300,7 +300,7 @@ docker exec kira-ollama ollama ps  # model loaded, context, GPU/CPU split
 
 ## What is verified, and what is not
 
-Built and tested here: the bridge's routing, auth and degradation paths (104
+Built and tested here: the bridge's routing, auth and degradation paths (105
 Python tests), the panel's TypeScript build, and its rendered layout, console
 cleanliness and accessibility in a headless browser at desktop and phone widths.
 The theme passes WCAG AA on every text pair. The default Piper voice was
