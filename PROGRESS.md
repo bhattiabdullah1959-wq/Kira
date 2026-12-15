@@ -1532,6 +1532,36 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Home Assistant packages: muting works, the quick timer exists, the camera description is not overwritten, and KIRA_HOST is rendered in.**
+Four defects in `config/homeassistant/` as shipped:
+
+- `script.kira_announce_go` ignored the per-room `input_boolean.kira_dnd_<room>`
+  booleans that the panel's Mute button flips (README and docs said it respected
+  them). Both the `all` repeat and the single-target branch now skip a muted room:
+  `assist_satellite.kira_<room>` maps to that room's boolean; a room with no
+  boolean is not muted.
+- `KiraTimerQuick` called `timer.start` on `timer.kitchen`, a timer that did not
+  exist; HA refused the action while KIRA confirmed a timer. `timer.kitchen` is now
+  a helper in `kira_core.yaml`.
+- The intruder automation published `{"description": "person detected"}` to
+  `kira/events/last` after the bridge had already published the real description
+  (retained) to the same topic, replacing it. That publish is gone; the bridge is
+  the only writer.
+- `install-ha-box.sh` copied the packages verbatim, whose rest_command, snapshot
+  and CORS URLs say `192.168.1.20`; a box with another `KIRA_HOST` broke. The script
+  now renders `KIRA_HOST` into the staged YAML copies (source files untouched) and
+  says so.
+
+Evidence: all 6 HA YAML files parse (PyYAML with `!secret`/`!include`/
+`!include_dir_named` stubs); all 56 Jinja templates parse; the DND templates were
+rendered for kitchen (muted → False, skipped), hall (not muted → True) and garage
+(no boolean → True); the intruder automation now has one action (rest_command).
+`install-ha-box.sh` with stub curl: `KIRA_HOST=10.20.30.40` replaced 6 occurrences
+across kira_core (3), kira_intruder (2), configuration (1), with none of
+`192.168.1.20` left in staging and the source still at 3; the default host printed
+no render message and exited 0; bash -n and shellcheck (warnings) clean. Not
+verified: no Home Assistant instance here to run the scripts in.
+
 **2026-12-15 — Bridge review fixes: camera snapshots, service names, idle Ollama, foreign keys.**
 A fresh-eyes read of the bridge found four defects, all fixed here.
 

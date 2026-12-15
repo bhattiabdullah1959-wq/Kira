@@ -42,6 +42,10 @@ automation:
       quiet: "{{ is_state('input_boolean.kira_quiet_hours', 'on') }}"
     action:
       # Always describe and record. Speaking is decided by quiet hours below.
+      # The bridge publishes kira/events/last itself (camera, description, at,
+      # event_id, retained) once the vision model has answered. Do not publish
+      # a second message here: it would overwrite the description with
+      # "person detected".
       - action: rest_command.kira_intruder
         data:
           camera: "{{ camera }}"
@@ -50,13 +54,6 @@ automation:
           zones: "{{ zones }}"
           snapshot_url: "{{ snapshot_url }}"
           speak: "{{ not quiet or camera == 'front_door' }}"
-      - action: mqtt.publish
-        data:
-          topic: kira/events/last
-          retain: true
-          payload: >-
-            {"camera": "{{ camera }}", "description": "person detected",
-             "at": "{{ now().isoformat() }}", "event_id": "{{ event_id }}"}
 
   - id: kira_alarm_wake
     alias: KIRA wake alarm

@@ -48,6 +48,14 @@ STAGE="staging/homeassistant"
 say "copying HA config into ${STAGE}/"
 mkdir -p "$STAGE"
 cp -r config/homeassistant/. "$STAGE/"
+# The packages build bridge and Frigate URLs with the example AI-box address.
+# Render the real KIRA_HOST into the staged copies so a box on another address
+# does not have to hand-edit every YAML file. Only staging is changed.
+if [ "$KIRA_HOST" != "192.168.1.20" ]; then
+  safe_host="${KIRA_HOST//&/\\&}"
+  find "$STAGE" -type f -name '*.yaml' -exec sed -i "s|192\.168\.1\.20|${safe_host}|g" {} +
+  say "rendered KIRA_HOST=${KIRA_HOST} into the staged YAML"
+fi
 # secrets.yaml carries the *bridge* bearer token, so it is gated on KIRA_TOKEN —
 # not on HASS_TOKEN. They are separate values: an HA token does not make the
 # bridge reachable, and gating on it wrote `Bearer ` (or nothing at all) for a

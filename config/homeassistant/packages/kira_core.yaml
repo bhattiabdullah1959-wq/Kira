@@ -49,6 +49,13 @@ input_datetime:
     has_time: true
     icon: mdi:alarm
 
+# The quick timer sentence (intent_script KiraTimerQuick) starts timer.kitchen.
+timer:
+  kitchen:
+    name: KIRA kitchen timer
+    icon: mdi:timer-outline
+    restore: true
+
 # ---------------------------------------------------------------- the bridge
 rest_command:
   # Dashboard text command (not used by HA itself; handy for testing).
@@ -163,6 +170,9 @@ script:
       target:
         default: all
     sequence:
+      # A muted room is skipped: the panel's Mute button flips
+      # input_boolean.kira_dnd_<room>, and assist_satellite.kira_<room> is that
+      # room's speaker. A room with no such boolean is not muted.
       - choose:
           - conditions:
               - condition: template
@@ -174,17 +184,31 @@ script:
                        | selectattr('state', 'ne', 'unavailable')
                        | map(attribute='entity_id') | list }}
                   sequence:
-                    - action: assist_satellite.announce
-                      target:
-                        entity_id: "{{ repeat.item }}"
-                      data:
-                        message: "{{ message }}"
+                    - choose:
+                        - conditions:
+                            - condition: template
+                              value_template: >-
+                                {% set room = repeat.item.split('.')[-1] | replace('kira_', '', 1) %}
+                                {{ not is_state('input_boolean.kira_dnd_' ~ room, 'on') }}
+                          sequence:
+                            - action: assist_satellite.announce
+                              target:
+                                entity_id: "{{ repeat.item }}"
+                              data:
+                                message: "{{ message }}"
         default:
-          - action: assist_satellite.announce
-            target:
-              entity_id: "{{ target }}"
-            data:
-              message: "{{ message }}"
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: >-
+                      {% set room = target.split('.')[-1] | replace('kira_', '', 1) %}
+                      {{ not is_state('input_boolean.kira_dnd_' ~ room, 'on') }}
+                sequence:
+                  - action: assist_satellite.announce
+                    target:
+                      entity_id: "{{ target }}"
+                    data:
+                      message: "{{ message }}"
 
   kira_set_brain:
     alias: KIRA set brain
