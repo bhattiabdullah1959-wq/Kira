@@ -1532,6 +1532,34 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Her voice is set up and tested through a real Wyoming server.**
+The default voice is `en_US-lessac-medium` (`PIPER_VOICE` in `.env`; compose passes
+`--voice` to `rhasspy/wyoming-piper:2.5.4`). That image's entrypoint adds
+`--data-dir /data` and `--uri tcp://0.0.0.0:10200` (checked in the v2.5.4
+`docker_run.sh`), and the server downloads the voice on first start.
+
+What ran: `wyoming-piper` 2.5.4 installed from the v2.5.4 source into a venv, started as
+`python -m wyoming_piper --uri tcp://127.0.0.1:10200 --data-dir <empty> --voice
+en_US-lessac-medium`. It downloaded `en_US-lessac-medium.onnx` (63 201 294 bytes, md5
+`2fc642b5…` matching the voices.json catalog entry) and its `.onnx.json` (4 885 bytes)
+in about 3 s, logged Ready, answered Describe with **181** advertised voices including
+`en_US-lessac-medium`, and synthesised over Wyoming: "This is KIRA, the voice of your
+house. The kitchen lights are off." (3.56 s) and a camera alert line (6.25 s) — both
+22 050 Hz, mono, 16-bit PCM. In the same process the server downloaded and synthesised
+`en_GB-alba-medium` (4.71 s) and `en_GB-jenny_dioco-medium` (3.49 s) on demand. The
+bridge's own `wyoming_describe` returned True for `127.0.0.1:10200` and False for a
+closed port. Direct `piper` CLI runs took 0.95–1.34 s per line on this dev CPU. The
+`en_US-amy-low` config confirms low voices are 16 000 Hz while medium/high are 22 050 Hz
+— the rate the satellite installer plays — so the docs now say to pick medium or high.
+
+Samples (in gitignored `data/voice-samples/`): `kira-us-lessac-hello.wav`,
+`kira-us-lessac-alert.wav`, `kira-gb-alba-hello.wav`, `kira-gb-jenny-hello.wav`.
+`docs/home-assistant.md` gained a "Her voice" note (how to change it, samples page,
+why not `-low`), and `.env.example` comments on `PIPER_VOICE`.
+
+Not verified: no Docker on this machine, no speaker, no microphone, no Home Assistant
+pipeline — nobody has heard the voice through a satellite.
+
 **2026-12-15 — `KIRA_MEDIA_PLAYERS` now has the shape the bridge parses.** The example
 in `.env.example` was a comma list, but `config.py` reads it with `_json_map`, so the
 documented value was silently ignored and the fallback players were used.

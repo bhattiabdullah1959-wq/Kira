@@ -119,6 +119,26 @@ Settings → **Voice assistants** → **Add assistant**, name it `KIRA`:
 - **Wake word**: `kira` (from the openWakeWord service)
 - **Preferred**: yes
 
+### Her voice
+
+KIRA's voice is Piper, running on the AI box on port 10200
+(`rhasspy/wyoming-piper:2.5.4`). `PIPER_VOICE` in `.env` sets the default voice; the
+server downloads it into its `/data` volume on first start and advertises the whole
+Piper catalog (a voice asked for by name is downloaded on first use).
+
+- The default is `en_US-lessac-medium`, a US English female voice at 22.05 kHz.
+  Medium and high quality voices are 22.05 kHz, which is the rate the satellite
+  installer plays (`aplay -r 22050`). Low quality voices are 16 kHz and would sound
+  too fast and high on a satellite, so do not pick a `-low` voice.
+- Listen before choosing: <https://rhasspy.github.io/piper-samples/> — for example
+  `en_GB-alba-medium`, `en_GB-jenny_dioco-medium` or `en_GB-cori-high` for UK English,
+  or `en_US-lessac-high` for the default voice at higher quality.
+- To change it: set `PIPER_VOICE=en_GB-alba-medium` in `.env`, run
+  `docker compose -f compose/ai-box/docker-compose.yml up -d piper`, and pick the same
+  voice in the Piper text-to-speech entry of the KIRA Assist pipeline.
+- Check it is up: `./scripts/healthcheck.sh` shows `piper OK tcp 10200`, and
+  `printf '{"type":"describe"}\n' | nc -w 2 <ai-box> 10200` lists the voices.
+
 Then per satellite: **Settings → Devices & services → Assist satellites** → assign
 each one to an **area**. The area names are what "the kitchen" means in every
 sentence KIRA resolves. Get these right before complaining about intent matching.
