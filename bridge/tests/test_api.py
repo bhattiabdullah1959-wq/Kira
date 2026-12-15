@@ -288,6 +288,22 @@ def test_status_maps_wyoming_services_by_name_and_counts_idle_ollama(monkeypatch
     assert result["services"]["ollama"] is True
 
 
+def test_nvidia_smi_line_becomes_gpu_metrics():
+    from kira_bridge.status import _parse_nvidia_smi
+
+    parsed = _parse_nvidia_smi("37, 45, 1500, 12288, NVIDIA GeForce RTX 3060\n")
+    assert parsed == {
+        "present": True,
+        "busy_percent": 37,
+        "temp_c": 45.0,
+        "vram_used_mb": 1500,
+        "vram_total_mb": 12288,
+        "name": "NVIDIA GeForce RTX 3060",
+    }
+    assert _parse_nvidia_smi("") is None
+    assert _parse_nvidia_smi("N/A, 45, 1500, 12288, RTX") is None
+
+
 def test_store_connections_enforce_foreign_keys():
     conn = kira.store._connect()
     try:

@@ -144,6 +144,17 @@ services:
       KIRA_SECRETS_DIR: "/run/kira-secrets"
       KIRA_YOUTUBE_API_KEY: "${KIRA_YOUTUBE_API_KEY:-}"
       KIRA_ALIASES: "/config/aliases.yaml"
+      # Lets status.py read GPU load, temperature and VRAM with nvidia-smi.
+      NVIDIA_DRIVER_CAPABILITIES: "utility,compute"
+    # Same reservation as ollama: the system card should show the RTX 3060, not
+    # n/a (status.py falls back to AMD sysfs when no NVIDIA GPU is visible).
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     volumes:
       - bridge-data:/data
       # Bind mounts, not named volumes: Jellyfin must be able to read the same

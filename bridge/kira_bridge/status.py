@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import glob
 import os
+import shutil
+import subprocess
 from typing import Any
 
 from .clients import Hermes, HomeAssistant, Ollama, wyoming_describe
@@ -78,8 +80,46 @@ def host_metrics() -> dict[str, Any]:
     return metrics
 
 
+def _parse_nvidia_smi(stdout: str) -> dict[str, Any] | None:
+    """One CSV line from nvidia-smi: utilization, temp, memory used/total, name."""
+    line = (stdout or "").strip().splitlines()[0] if (stdout or "").strip() else ""
+    parts = [part.strip() for part in line.split(",")]
+    if len(parts) < 5:
+        return None
+    try:
+        busy = int(float(parts[0]))
+        temp = float(parts[1])
+        used = int(float(parts[2]))
+        total = int(float(parts[3]))
+    except ValueError:
+        return None
+    return {"present": True, "busy_percent": busy, "temp_c": round(temp, 1),
+            "vram_used_mb": used, "vram_total_mb": total, "name": parts[4] or None}
+
+
+def _nvidia_metrics() -> dict[str, Any] | None:
+    """NVIDIA via nvidia-smi when the container has the driver utilities."""
+    if not shutil.which("nvidia-smi"):
+        return None
+    try:
+        proc = subprocess.run(
+            ["nvidia-smi",
+             "--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total,name",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=2.0, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return _parse_nvidia_smi(proc.stdout)
+
+
 def gpu_metrics() -> dict[str, Any]:
-    """AMD GPU via sysfs (works inside the container when /dev/dri is passed)."""
+    """NVIDIA via nvidia-smi, else AMD via sysfs. Missing is None, never zero."""
+    found = _nvidia_metrics()
+    if found is not None:
+        return found
     out: dict[str, Any] = {"present": False, "busy_percent": None, "temp_c": None, "vram_used_mb": None,
                            "vram_total_mb": None, "name": None}
     for card in sorted(glob.glob("/sys/class/drm/card[0-9]")):

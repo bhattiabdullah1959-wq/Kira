@@ -1532,6 +1532,19 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — The system card can show the RTX 3060 now.** `gpu_metrics()` only read AMD's
+sysfs (`/sys/class/drm/card*/device/gpu_busy_percent`), so on the specified NVIDIA box the
+panel's gpu/vram/temp rows were always n/a or —. It now asks `nvidia-smi --query-gpu=...`
+when the binary is present and keeps the AMD sysfs path as fallback; `bridge` in
+`compose/ai-box/docker-compose.yml` gets the same NVIDIA reservation as Ollama, with
+`NVIDIA_DRIVER_CAPABILITIES=utility,compute` so nvidia-smi is mounted into the container.
+
+Evidence: suite **105 passed** (new `_parse_nvidia_smi` case: real line parses, empty and
+`N/A` lines give None); compose re-parsed with PyYAML, bridge now carries the deploy block
+and the capabilities env. Not verified: no NVIDIA GPU or container tool here, so nvidia-smi
+inside the bridge container has not been seen working; if the bind-mount does not provide
+it, the panel keeps showing n/a exactly as before.
+
 **2026-12-15 — `kira models` warms the brain with host curl too.** The appliance's own model
 command still ran `docker compose exec -T ollama curl ...`, which fails on the Ollama image
 (no curl there), behind `|| warn`. It now reads `OLLAMA_PORT` and calls
