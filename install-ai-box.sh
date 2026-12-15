@@ -252,7 +252,12 @@ say "pulling vision model ${KIRA_VISION_MODEL}"
   || warn "vision model pull failed; camera descriptions will be unavailable until it is pulled"
 
 say "keeping the brain warm"
-"${COMPOSE[@]}" exec -T ollama curl -fsS http://127.0.0.1:11434/api/generate \
+# curl runs on the host, not inside the Ollama container: the ollama image adds
+# only ca-certificates, libvulkan1 and libopenblas0 to ubuntu:24.04, so
+# `compose exec ollama curl` failed with "executable file not found" and the
+# `|| true` hid it.
+curl -fsS "http://127.0.0.1:${OLLAMA_PORT:-11434}/api/generate" \
+  -H "Content-Type: application/json" \
   -d "{\"model\":\"${KIRA_BRAIN_MODEL}\",\"keep_alive\":\"24h\"}" >/dev/null || true
 
 # ------------------------------------------------------------------ up & check

@@ -1532,6 +1532,18 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — The installer warms the brain with host curl, not a curl the Ollama image does not have.**
+`install-ai-box.sh` ended with `docker compose exec -T ollama curl ... /api/generate` behind
+`|| true`. Ollama's image adds only ca-certificates, libvulkan1 and libopenblas0 to
+ubuntu:24.04 (checked in the v0.40.18 Dockerfile), so curl is absent and the warm-up silently
+did nothing. The request now runs from the host, where curl is already a prerequisite.
+
+Evidence: the whole installer run with stub docker/curl/envsubst and a temp media root:
+exit 0; the call log shows the generate request as host `curl -fsS
+http://127.0.0.1:11434/api/generate -H Content-Type: application/json -d
+{"model":"hermes3:8b-64k","keep_alive":"24h"}`, and no `docker ... exec ... curl` call.
+`bash -n` clean. Not verified: no real Ollama or Docker here.
+
 **2026-12-15 — Removed the invalid `wyoming:` block from the Home Assistant config.**
 `config/homeassistant/configuration.yaml` listed the three AI-box Wyoming services
 under a `wyoming:` key. Home Assistant's Wyoming integration has
