@@ -107,28 +107,31 @@ def test_screen_look_describes_and_speaks(monkeypatch):
 
 
 def _satellite_states():
+    # Real HA states carry no area_id: areas live in the registry, so the area
+    # lookup goes through the template API (render_template below).
     return [
         {
             "entity_id": "assist_satellite.kira_kitchen",
             "state": "idle",
-            "attributes": {"friendly_name": "Kitchen satellite", "area_id": "kitchen"},
+            "attributes": {"friendly_name": "Kitchen satellite"},
         },
         {
             "entity_id": "assist_satellite.kira_hall",
             "state": "idle",
-            "attributes": {"friendly_name": "Hall satellite", "area_id": "hall"},
+            "attributes": {"friendly_name": "Hall satellite"},
         },
         {
             # A satellite HA named itself; only the area says which room it is in.
             "entity_id": "assist_satellite.wall_panel",
             "state": "idle",
-            "attributes": {"friendly_name": "Wall panel", "area_id": "living_room"},
+            "attributes": {"friendly_name": "Wall panel"},
         },
     ]
 
 
 def test_screen_look_finds_the_room_by_area(monkeypatch):
     announced = []
+    templates = []
 
     async def fake_describe(_image):
         return "A settings page."
@@ -140,9 +143,15 @@ def test_screen_look_finds_the_room_by_area(monkeypatch):
         assert domain == "assist_satellite"
         return _satellite_states()
 
+    async def fake_template(template, variables=None):
+        templates.append((template, variables))
+        assert "area_entities" in template
+        return "light.sofa,assist_satellite.wall_panel" if variables == {"room": "living room"} else ""
+
     monkeypatch.setattr(kira.ollama, "describe_screen", fake_describe)
     monkeypatch.setattr(kira.ha, "announce", fake_announce)
     monkeypatch.setattr(kira.ha, "states", fake_states)
+    monkeypatch.setattr(kira.ha, "render_template", fake_template)
 
     with client() as c:
         resp = c.post(
@@ -153,7 +162,39 @@ def test_screen_look_finds_the_room_by_area(monkeypatch):
     assert resp.status_code == 200
     assert resp.json()["spoken_to"] == "assist_satellite.wall_panel"
     assert announced == ["assist_satellite.wall_panel"]
+    assert templates and templates[0][1] == {"room": "living room"}
     assert kira.settings.default_satellite not in announced
+
+
+def test_screen_look_matches_a_kira_room_entity_id(monkeypatch):
+    announced = []
+
+    async def fake_describe(_image):
+        return "A settings page."
+
+    async def fake_announce(entity_id, message):
+        announced.append(entity_id)
+
+    async def fake_states(domain=None):
+        return _satellite_states()
+
+    async def no_template(_template, _variables=None):
+        raise AssertionError("entity-id match must not need a template call")
+
+    monkeypatch.setattr(kira.ollama, "describe_screen", fake_describe)
+    monkeypatch.setattr(kira.ha, "announce", fake_announce)
+    monkeypatch.setattr(kira.ha, "states", fake_states)
+    monkeypatch.setattr(kira.ha, "render_template", no_template)
+
+    with client() as c:
+        resp = c.post(
+            "/api/vision/screen",
+            json={"image": data_url(), "room": "Kitchen"},
+            headers=HEADERS,
+        )
+    assert resp.status_code == 200
+    assert resp.json()["spoken_to"] == "assist_satellite.kira_kitchen"
+    assert announced == ["assist_satellite.kira_kitchen"]
 
 
 def test_screen_look_uses_the_name_convention_when_ha_is_quiet(monkeypatch):
@@ -168,9 +209,13 @@ def test_screen_look_uses_the_name_convention_when_ha_is_quiet(monkeypatch):
     async def fake_states(domain=None):
         raise UpstreamError("home assistant states: connection refused")
 
+    async def no_answer(_template, _variables=None):
+        return None
+
     monkeypatch.setattr(kira.ollama, "describe_screen", fake_describe)
     monkeypatch.setattr(kira.ha, "announce", fake_announce)
     monkeypatch.setattr(kira.ha, "states", fake_states)
+    monkeypatch.setattr(kira.ha, "render_template", no_answer)
 
     with client() as c:
         resp = c.post(
@@ -193,9 +238,13 @@ def test_screen_look_keeps_the_description_when_the_room_is_silent(monkeypatch):
     async def fake_states(domain=None):
         return _satellite_states()
 
+    async def no_answer(_template, _variables=None):
+        return ""
+
     monkeypatch.setattr(kira.ollama, "describe_screen", fake_describe)
     monkeypatch.setattr(kira.ha, "announce", fake_announce)
     monkeypatch.setattr(kira.ha, "states", fake_states)
+    monkeypatch.setattr(kira.ha, "render_template", no_answer)
 
     with client() as c:
         resp = c.post(

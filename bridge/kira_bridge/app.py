@@ -72,12 +72,17 @@ class Kira:
 
         self._status_cache: dict[str, Any] = {}
         self._status_task: asyncio.Task | None = None
+        self._status_lock = asyncio.Lock()
 
     async def start(self) -> None:
         if not self.settings.auth_token:
             raise RuntimeError(
                 "KIRA_TOKEN is not set. The bridge refuses to run without auth."
             )
+        # stop() closes the shared clients; a second lifespan needs them open.
+        self.ha.reopen()
+        self.hermes.reopen()
+        self.ollama.reopen()
         self._status_task = asyncio.create_task(self._status_loop())
         self.gate.start()
         self.library.start()
@@ -110,10 +115,13 @@ class Kira:
             await asyncio.sleep(10)
 
     async def status(self) -> dict[str, Any]:
-        if not self._status_cache:
-            self._status_cache = await collect(
-                self.settings, self.ha, self.hermes, self.ollama, self.store
-            )
+        if self._status_cache:
+            return self._status_cache
+        async with self._status_lock:
+            if not self._status_cache:
+                self._status_cache = await collect(
+                    self.settings, self.ha, self.hermes, self.ollama, self.store
+                )
         return self._status_cache
 
 
@@ -156,7 +164,7 @@ async def auth_guard(request: Request, call_next):  # type: ignore[no-untyped-de
 
     header = request.headers.get("authorization", "")
     provided = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    if not provided or not hmac.compare_digest(provided, expected):
+    if not _token_matches(provided, expected):
         _AUTH_FAILURES.setdefault(key, []).append(now)
         return JSONResponse({"detail": "unauthorized"}, status_code=401)
 
@@ -187,6 +195,13 @@ def _auth_attempts(key: str, now: float) -> list[float]:
     return recent
 
 
+def _token_matches(provided: str, expected: str) -> bool:
+    """Constant-time compare on bytes: compare_digest rejects non-ASCII str."""
+    return bool(provided) and hmac.compare_digest(
+        provided.encode("utf-8"), expected.encode("utf-8")
+    )
+
+
 def require_token(authorization: str | None = Header(default=None)) -> None:
     expected = kira.settings.auth_token
     if not expected:
@@ -194,7 +209,7 @@ def require_token(authorization: str | None = Header(default=None)) -> None:
     provided = ""
     if authorization and authorization.lower().startswith("bearer "):
         provided = authorization[7:].strip()
-    if not provided or not hmac.compare_digest(provided, expected):
+    if not _token_matches(provided, expected):
         raise HTTPException(status_code=401, detail="unauthorized")
 
 
@@ -234,9 +249,10 @@ def _allowed_snapshot(url: str) -> bool:
     """
     try:
         parsed = urlparse(url)
+        parsed.port  # raises ValueError for a non-numeric or out-of-range port
     except ValueError:
         return False
-    if parsed.scheme not in {"http", "https"}:
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         return False
     allowed = {
         urlparse(kira.settings.frigate_url).hostname,
@@ -300,7 +316,7 @@ async def _fetch_snapshot(body: dict[str, Any]) -> bytes | None:
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.get(url)
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpx.InvalidURL):
             continue
         if resp.status_code != 200:
             continue
@@ -333,15 +349,19 @@ async def _youtube_read(action: dict[str, Any], secret: str | None) -> str:
             return "Top results: " + "; ".join(t for t in titles if t)[:400]
         except (httpx.HTTPError, ValueError):
             pass
-    proc = await asyncio.create_subprocess_exec(
-        settings.ytdlp_path, "--no-playlist", "--no-warnings", "--flat-playlist",
-        "--print", "%(title)s", f"ytsearch5:{query}",
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            settings.ytdlp_path, "--no-playlist", "--no-warnings", "--flat-playlist",
+            "--print", "%(title)s", f"ytsearch5:{query}",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError:
+        return "YouTube search is not available on this box."
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=8.0)
     except asyncio.TimeoutError:
         proc.kill()
+        await proc.wait()
         return "The search timed out."
     lines = [line.strip() for line in (out or b"").decode("utf-8", "replace").splitlines() if line.strip()]
     if not lines:
@@ -388,10 +408,20 @@ async def _satellite_for_room(room: str) -> str:
         # reports the failure honestly.
         log.debug("satellite lookup failed: %s", exc)
         states = []
-    for state in states:
-        entity_id = str(state.get("entity_id") or "")
-        area = str((state.get("attributes") or {}).get("area_id") or "")
-        if slug in {_room_slug(entity_id.split(".", 1)[-1]), _room_slug(area)}:
+    ids = [str(state.get("entity_id") or "") for state in states]
+    for entity_id in ids:
+        local = _room_slug(entity_id.split(".", 1)[-1])
+        if local in {slug, f"kira_{slug}"}:
+            return entity_id
+    # /api/states carries no area, so ask HA which entities are in that area.
+    rendered = await kira.ha.render_template(
+        "{% set aid = area_id(room) %}"
+        "{{ (area_entities(aid) if aid else []) | join(',') }}",
+        {"room": room},
+    )
+    area_ids = {part.strip() for part in (rendered or "").split(",") if part.strip()}
+    for entity_id in ids:
+        if entity_id in area_ids:
             return entity_id
     return f"assist_satellite.kira_{slug}"
 
@@ -421,8 +451,15 @@ async def chat_completions(
     authorization: str | None = Header(default=None),
 ) -> Response:
     require_token(authorization)
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="body must be JSON") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="body must be a JSON object")
     messages = body.get("messages") or []
+    if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
+        raise HTTPException(status_code=422, detail="messages must be a list of objects")
     text = _last_user_message(messages)
     satellite = request.headers.get("x-kira-satellite") or None
     conversation_id = request.headers.get("x-kira-conversation") or None
@@ -537,8 +574,15 @@ async def web_ask(body: dict[str, Any]) -> dict[str, Any]:
 @app.post("/api/web/search", dependencies=[Auth])
 async def web_search(body: dict[str, Any]) -> dict[str, Any]:
     query = _required_text(body, "query", MAX_TITLE_CHARS)
+    raw_limit = body.get("limit", 5)
     try:
-        return {"ok": True, "results": await kira.web.search(query, int(body.get("limit") or 5))}
+        limit = int(raw_limit if raw_limit not in (None, "") else 5)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="limit must be an integer") from exc
+    if not 1 <= limit <= 10:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 10")
+    try:
+        return {"ok": True, "results": await kira.web.search(query, limit)}
     except PermissionError as exc:
         return {"ok": False, "reason": str(exc), "results": []}
     except RuntimeError as exc:
@@ -755,6 +799,7 @@ async def intruder(body: dict[str, Any]) -> dict[str, Any]:
             zones = json.loads(zones)
         except ValueError:
             zones = []
+    zones = [str(zone) for zone in zones][:20] if isinstance(zones, list) else []
 
     snapshot = await _fetch_snapshot({**body, "camera": camera, "event_id": event_id})
     description = ""
@@ -889,7 +934,7 @@ async def camera_event_snapshot(event_id: str) -> Response:
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.get(
-                f"{kira.settings.frigate_url}/api/events/{event_id}/snapshot.jpg",
+                f"{kira.settings.frigate_url}/api/events/{quote(event_id, safe='')}/snapshot.jpg",
                 params={"bbox": 1},
             )
     except httpx.HTTPError as exc:
@@ -904,7 +949,7 @@ async def camera_event_snapshot(event_id: str) -> Response:
 @app.websocket("/ws")
 async def websocket(websocket: WebSocket) -> None:
     token = websocket.query_params.get("token") or ""
-    if not kira.settings.auth_token or not hmac.compare_digest(token, kira.settings.auth_token):
+    if not kira.settings.auth_token or not _token_matches(token, kira.settings.auth_token):
         await websocket.close(code=1008)
         return
     await websocket.accept()

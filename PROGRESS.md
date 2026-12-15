@@ -1532,6 +1532,37 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Full review, stage 2: bridge core correctness.**
+- `/v1/chat/completions` returns 422 for bad JSON, a non-object body or non-list
+  `messages` (these raised 500 before). `/api/web/search` validates `limit` (integer,
+  1–10) and `/api/intruder` turns a non-list `zones` value into `[]` (capped at 20).
+- `_allowed_snapshot` rejects a non-numeric or out-of-range port; `_fetch_snapshot`
+  catches `httpx.InvalidURL` so one bad allowed URL falls through to the event-id
+  fallback instead of a 500.
+- `camera_event_snapshot` URL-quotes `event_id` (it was interpolated raw, so `..`
+  or `?` could reshape the Frigate URL).
+- `_satellite_for_room` now matches `assist_satellite.kira_<room>` entity ids and
+  resolves an area through `POST /api/template` (`area_id`/`area_entities`). The
+  old code read `attributes.area_id` from `/api/states`, which HA never sends, so
+  the area branch never matched in production.
+- `Kira.start()` reopens the HA, Hermes and Ollama HTTP clients that `stop()`
+  closed, so a second lifespan (the test suite, an in-process restart) is not
+  left with closed clients. `status()` takes a lock so a cold start cannot run
+  two collections at once.
+- Token comparison encodes to bytes first (`compare_digest` raises `TypeError` on
+  non-ASCII strings, which was a 500 instead of a 401).
+- HA/Hermes/Ollama response-shape guards: non-object JSON now yields `UpstreamError`
+  or an empty list instead of `AttributeError`.
+- yt-dlp timeout reaps its child (`proc.wait()`), and a missing binary is reported
+  as unavailable rather than a 500.
+- Every `Store._connect()` is now a `sqlite3.Connection` subclass that closes on
+  `with` exit; before, only refcounting closed the file.
+
+Evidence: bridge suite **112 passed** (7 new: chat JSON shapes, search limit,
+intruder zones, quoted event id, client reopen across lifespans, store close, room
+entity-id match; the room tests now fake `render_template` instead of the nonexistent
+`area_id` attribute). Not verified: no real HA/Ollama/Hermes here.
+
 **2026-12-15 — Full review, stage 1: installers, Hermes isolation, camera-alert timeout.**
 - `install-ai-box.sh` generates `SEARXNG_SECRET` when blank (compose refused to start
   searxng without it), and the closing log hint passes `--env-file .env`.

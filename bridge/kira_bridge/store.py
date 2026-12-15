@@ -186,6 +186,20 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+class _Connection(sqlite3.Connection):
+    """`with Store._connect() as conn:` commits and then closes the connection.
+
+    sqlite3's own context manager only commits; relying on refcounting to close
+    leaves the file open longer than the block and hides leaks.
+    """
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
+
+
 class Store:
     def __init__(self, path: str, transcript_limit: int = 200) -> None:
         self.path = path
@@ -204,7 +218,7 @@ class Store:
                 )
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=10)
+        conn = sqlite3.connect(self.path, timeout=10, factory=_Connection)
         conn.row_factory = sqlite3.Row
         # SQLite sets foreign keys per connection, so every connection turns
         # them on: without it ON DELETE CASCADE never ran.

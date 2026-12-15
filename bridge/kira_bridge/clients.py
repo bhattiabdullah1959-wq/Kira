@@ -27,14 +27,21 @@ class UpstreamError(RuntimeError):
 class HomeAssistant:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self._client = httpx.AsyncClient(
-            base_url=settings.ha_url,
-            headers={"Authorization": f"Bearer {settings.ha_token}"},
-            timeout=httpx.Timeout(settings.ha_timeout_s, connect=3.0),
+        self._client = self._new_client()
+
+    def _new_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=self.settings.ha_url,
+            headers={"Authorization": f"Bearer {self.settings.ha_token}"},
+            timeout=httpx.Timeout(self.settings.ha_timeout_s, connect=3.0),
         )
 
     async def close(self) -> None:
         await self._client.aclose()
+
+    def reopen(self) -> None:
+        """A fresh client for a new lifespan (TestClient, or a restart in place)."""
+        self._client = self._new_client()
 
     async def converse(
         self,
@@ -56,9 +63,12 @@ class HomeAssistant:
         try:
             resp = await self._client.post("/api/conversation/process", json=payload)
             resp.raise_for_status()
-            return resp.json()
+            body = resp.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise UpstreamError(f"home assistant: {exc}") from exc
+        if not isinstance(body, dict):
+            raise UpstreamError("home assistant: unexpected response shape")
+        return body
 
     async def call_service(self, domain: str, service: str, data: dict[str, Any]) -> None:
         try:
@@ -75,7 +85,8 @@ class HomeAssistant:
             if resp.status_code == 404:
                 return None
             resp.raise_for_status()
-            return resp.json()
+            body = resp.json()
+            return body if isinstance(body, dict) else None
         except (httpx.HTTPError, ValueError):
             return None
 
@@ -86,9 +97,25 @@ class HomeAssistant:
             states = resp.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise UpstreamError(f"home assistant states: {exc}") from exc
+        if not isinstance(states, list):
+            raise UpstreamError("home assistant states: unexpected response shape")
         if domain:
             return [s for s in states if str(s.get("entity_id", "")).startswith(domain + ".")]
         return states
+
+    async def render_template(self, template: str,
+                              variables: dict[str, Any] | None = None) -> str | None:
+        """Render a Home Assistant template. None when HA refuses or is away."""
+        payload: dict[str, Any] = {"template": template}
+        if variables:
+            payload["variables"] = variables
+        try:
+            resp = await self._client.post("/api/template", json=payload, timeout=4.0)
+        except httpx.HTTPError:
+            return None
+        if resp.status_code != 200:
+            return None
+        return resp.text
 
     async def api_ok(self) -> bool:
         try:
@@ -122,17 +149,23 @@ class HomeAssistant:
 class Hermes:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self._client = httpx.AsyncClient(
-            base_url=settings.hermes_url,
+        self._client = self._new_client()
+
+    def _new_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=self.settings.hermes_url,
             headers={
-                "Authorization": f"Bearer {settings.hermes_key}",
+                "Authorization": f"Bearer {self.settings.hermes_key}",
                 "Content-Type": "application/json",
             },
-            timeout=httpx.Timeout(settings.hermes_timeout_s, connect=3.0),
+            timeout=httpx.Timeout(self.settings.hermes_timeout_s, connect=3.0),
         )
 
     async def close(self) -> None:
         await self._client.aclose()
+
+    def reopen(self) -> None:
+        self._client = self._new_client()
 
     async def chat(self, messages: list[dict[str, str]]) -> str:
         payload = {
@@ -161,7 +194,8 @@ class Hermes:
             resp = await self._client.get("/v1/capabilities", timeout=4.0)
             if resp.status_code != 200:
                 return False, None
-            return True, resp.json()
+            body = resp.json()
+            return True, body if isinstance(body, dict) else None
         except (httpx.HTTPError, ValueError):
             return False, None
 
@@ -170,21 +204,29 @@ class Hermes:
 class Ollama:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self._client = httpx.AsyncClient(
-            base_url=settings.ollama_url,
-            timeout=httpx.Timeout(settings.vision_timeout_s, connect=3.0),
+        self._client = self._new_client()
+
+    def _new_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=self.settings.ollama_url,
+            timeout=httpx.Timeout(self.settings.vision_timeout_s, connect=3.0),
         )
 
     async def close(self) -> None:
         await self._client.aclose()
 
+    def reopen(self) -> None:
+        self._client = self._new_client()
+
     async def loaded_models(self) -> list[dict[str, Any]]:
         try:
             resp = await self._client.get("/api/ps", timeout=4.0)
             resp.raise_for_status()
-            return resp.json().get("models", [])
+            body = resp.json()
         except (httpx.HTTPError, ValueError):
             return []
+        models = body.get("models") if isinstance(body, dict) else None
+        return models if isinstance(models, list) else []
 
     async def up(self) -> bool:
         """The server answers, whether or not a model is loaded right now."""
@@ -243,8 +285,10 @@ class Ollama:
             body = resp.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise UpstreamError(f"ollama vision: {exc}") from exc
-        message = (body.get("message") or {}).get("content") or ""
-        return str(message).strip()
+        message = body.get("message") if isinstance(body, dict) else None
+        if not isinstance(message, dict):
+            raise UpstreamError("ollama vision: unexpected response shape")
+        return str(message.get("content") or "").strip()
 
 
 # ----------------------------------------------------------------------- Wyoming

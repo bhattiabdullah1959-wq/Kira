@@ -212,6 +212,8 @@ def test_snapshot_hosts_allow_the_box_and_reject_a_foreign_host():
     assert _allowed_snapshot("http://frigate.invalid/api/events/evt-1/snapshot.jpg")
     assert not _allowed_snapshot("http://foreign.invalid/snap.jpg")
     assert not _allowed_snapshot("file:///etc/passwd")
+    assert not _allowed_snapshot("http://192.168.1.20:abc/snap.jpg")
+    assert not _allowed_snapshot("http://192.168.1.20:99999/snap.jpg")
 
 
 def test_intruder_snapshot_falls_back_to_frigate_by_event_id(monkeypatch):
@@ -310,3 +312,107 @@ def test_store_connections_enforce_foreign_keys():
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def test_store_connections_close_when_the_with_block_ends():
+    import sqlite3
+
+    import pytest
+
+    with kira.store._connect() as conn:
+        assert conn.execute("SELECT 1").fetchone()[0] == 1
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT 1")
+
+
+def test_chat_completions_rejects_bad_json_and_message_shapes():
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with client() as c:
+        bad_json = c.post(
+            "/v1/chat/completions",
+            headers={**headers, "Content-Type": "application/json"},
+            content=b"{not json",
+        )
+        assert bad_json.status_code == 422
+        not_list = c.post(
+            "/v1/chat/completions", headers=headers, json={"messages": "hi"}
+        )
+        assert not_list.status_code == 422
+        not_object = c.post(
+            "/v1/chat/completions", headers=headers, json=[]
+        )
+        assert not_object.status_code == 422
+
+
+def test_web_search_limit_is_validated():
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with client() as c:
+        for limit in ("abc", 0, 11, -1):
+            resp = c.post(
+                "/api/web/search", json={"query": "news", "limit": limit}, headers=headers
+            )
+            assert resp.status_code == 422, limit
+
+
+def test_intruder_accepts_non_list_zones(monkeypatch):
+    from kira_bridge import app as app_module
+
+    async def fake_snapshot(_body):
+        return None
+
+    async def fake_announce(_entity, _message):
+        pass
+
+    async def fake_publish(_topic, _payload):
+        pass
+
+    monkeypatch.setattr(app_module, "_fetch_snapshot", fake_snapshot)
+    monkeypatch.setattr(kira.ha, "announce", fake_announce)
+    monkeypatch.setattr(kira.ha, "publish_mqtt", fake_publish)
+    event_id = "evt-zones-test"
+    with client() as c:
+        resp = c.post(
+            "/api/intruder",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json={"camera": "front_door", "event_id": event_id, "zones": 5, "speak": False},
+        )
+    assert resp.status_code == 200
+    events = kira.store.recent_camera_events(20)
+    stored = next(event for event in events if event["id"] == event_id)
+    assert stored["zones"] == []
+
+
+def test_camera_event_snapshot_quotes_the_event_id(monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from kira_bridge import app as app_module
+
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return httpx.Response(200, content=b"\xff\xd8\xff\xe0" + b"\x00" * 16)
+
+    real_async_client = httpx.AsyncClient
+
+    def fake_client(*args, **kwargs):
+        kwargs.pop("timeout", None)
+        return real_async_client(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(app_module.httpx, "AsyncClient", fake_client)
+    resp = asyncio.run(app_module.camera_event_snapshot("../snapshot"))
+    assert resp.status_code == 200
+    assert seen == ["http://frigate.invalid/api/events/..%2Fsnapshot/snapshot.jpg?bbox=1"]
+
+
+def test_second_lifespan_reopens_the_upstream_clients():
+    with client() as first:
+        assert first.get("/healthz").status_code == 200
+    assert kira.ha._client.is_closed is True
+    with client() as second:
+        assert second.get("/healthz").status_code == 200
+        assert kira.ha._client.is_closed is False
+        assert kira.hermes._client.is_closed is False
+        assert kira.ollama._client.is_closed is False
