@@ -75,6 +75,22 @@ KiraCheckCamera:
       data:
         camera: "{{ camera }}"
 
+KiraInternetOff:
+  speech:
+    text: "Internet off. The house still works."
+  action:
+    - action: rest_command.kira_net_offline
+      data:
+        offline: true
+
+KiraInternetOn:
+  speech:
+    text: "Internet back on."
+  action:
+    - action: rest_command.kira_net_offline
+      data:
+        offline: false
+
 KiraAnnounceKitchen:
   speech:
     text: "Saying it in the kitchen."

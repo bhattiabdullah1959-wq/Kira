@@ -178,7 +178,7 @@ export class LiveBackend implements Backend {
     this.reconnectTimer = window.setTimeout(() => this.openBridge(), delay);
   }
 
-  /** Seed a freshly opened panel with the transcript the bridge already has. */
+  /** Seed a freshly opened panel with the transcript and alerts the bridge has. */
   private async loadHistory(): Promise<void> {
     try {
       const resp = await fetch(`${this.config.bridgeUrl}/api/state`, {
@@ -186,16 +186,32 @@ export class LiveBackend implements Backend {
         signal: AbortSignal.timeout(8000),
       });
       if (!resp.ok) return;
-      const data = (await resp.json()) as { transcript?: TranscriptLine[] };
-      if (!Array.isArray(data.transcript)) return;
-      const history = data.transcript.slice(-40).map((line) => ({
-        ...line,
-        created_at: line.created_at ?? new Date().toISOString(),
-      }));
-      // Do not let an older snapshot replace lines that arrived live meanwhile.
-      if (history.length >= this.transcript.length) {
-        this.transcript = history;
-        this.emit({ type: 'transcript' });
+      const data = (await resp.json()) as {
+        transcript?: TranscriptLine[];
+        camera_events?: Record<string, unknown>[];
+      };
+      if (Array.isArray(data.transcript)) {
+        const history = data.transcript.slice(-40).map((line) => ({
+          ...line,
+          created_at: line.created_at ?? new Date().toISOString(),
+        }));
+        // Do not let an older snapshot replace lines that arrived live meanwhile.
+        if (history.length >= this.transcript.length) {
+          this.transcript = history;
+          this.emit({ type: 'transcript' });
+        }
+      }
+      if (Array.isArray(data.camera_events) && this.cameraEvents.length === 0) {
+        this.cameraEvents = data.camera_events.slice(0, 10).map((row) => ({
+          id: String(row.id ?? ''),
+          camera: String(row.camera ?? ''),
+          description: (row.description as string | null) ?? null,
+          spoken_to: (row.spoken_to as string | null) ?? null,
+          score: typeof row.score === 'number' ? row.score : null,
+          zones: Array.isArray(row.zones) ? row.zones.map(String) : [],
+          created_at: String(row.created_at ?? new Date().toISOString()),
+        }));
+        this.emit({ type: 'status' });
       }
     } catch {
       /* history is a convenience; live events still flow */

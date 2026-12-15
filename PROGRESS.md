@@ -1532,6 +1532,31 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Full review, stage 7: features the house needs.**
+- **Timers now ring.** Home Assistant's `timer.*` helper only changes state when
+  it finishes, so every KIRA timer (the quick sentence and the timers the
+  kira-timers skill starts) finished in silence. New `kira_timer_finished`
+  automation in `kira_core.yaml` listens for `timer.finished` and announces "The
+  kitchen timer is done." on all satellites, or "Your reminder is due." for
+  `timer.reminders`. `force: true` so quiet hours do not swallow a timer; the
+  per-room mute booleans still apply.
+- **Internet gate by voice.** "internet off" / "turn off the internet" /
+  "offline mode on" and the opposite now run through `KiraInternetOff` and
+  `KiraInternetOn` → `rest_command.kira_net_offline` (`PUT /api/net/offline`,
+  the same call the panel's Internet switch makes).
+- **Panel reload keeps context.** `live.ts` now also seeds up to 6 recent
+  camera events from `/api/state` when the WebSocket opens; the 10 s camera
+  renderer picks them up without replaying the alert sound. Live events are
+  never overwritten by the snapshot.
+
+Evidence: YAML load + Jinja renders of the timer condition, the announcement
+line for `timer.kitchen` / `timer.reminders` / `timer.living_room`, and the
+`kira_net_offline` payload for `true` / `false` / undefined (all parse as JSON);
+`cd kira-core && npm run build` exit 0; bridge suite **122 passed**;
+`make -C appliance check` exit 0 (54 stub runs, 23 shell files). Not verified:
+nothing ran inside a live Home Assistant instance, and no browser/e2e test of
+the panel ran.
+
 **2026-12-15 — Full review, stage 6: docs match the tree.**
 - README: "Nothing leaves the LAN" and "only NTP" now name the two-URL 30 s
   connectivity probe (`KIRA_NET_PROBES`, `KIRA_NET_INTERVAL_S`) and how to point

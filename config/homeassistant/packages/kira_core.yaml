@@ -80,6 +80,16 @@ rest_command:
       Content-Type: application/json
     payload: '{"text": "{{ text }}", "satellite_id": "{{ satellite | default(''dashboard'') }}"}'
 
+  # The internet gate switch (manual offline mode). Used by the voice sentences
+  # and the same PUT the panel's Internet switch calls.
+  kira_net_offline:
+    url: "http://192.168.1.20:8787/api/net/offline"
+    method: PUT
+    headers:
+      Authorization: !secret kira_bridge_auth
+      Content-Type: application/json
+    payload: '{"manual_offline": {{ offline | default(true) | lower }}}'
+
   # Flip the brain between local / remote / paused. Called by the script below
   # so HA and the bridge never disagree.
   kira_set_brain:
@@ -136,6 +146,32 @@ mqtt:
       value_template: "{{ value_json.description | default('none') }}"
       json_attributes_topic: "kira/events/last"
       icon: mdi:cctv
+
+# ---------------------------------------------------------------- automations
+automation:
+  # A timer helper only changes state when it finishes; without this the
+  # household sets a timer and hears nothing. Spoken on every awake satellite
+  # (force: true overrides quiet hours; per-room mute still applies).
+  - id: kira_timer_finished
+    alias: KIRA timer finished
+    description: Announce a finished timer or reminder out loud.
+    mode: queued
+    trigger:
+      - platform: event
+        event_type: timer.finished
+    condition:
+      - condition: template
+        value_template: "{{ trigger.event.data.entity_id is string and trigger.event.data.entity_id.startswith('timer.') }}"
+    action:
+      - variables:
+          line: >-
+            {% set name = trigger.event.data.entity_id.split('.')[-1] | replace('_', ' ') %}
+            {% if name == 'reminders' %}Your reminder is due.{% else %}The {{ name }} timer is done.{% endif %}
+      - action: script.kira_announce
+        data:
+          message: "{{ line }}"
+          target: all
+          force: true
 
 # ---------------------------------------------------------------- scripts
 script:

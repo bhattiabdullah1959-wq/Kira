@@ -87,6 +87,20 @@ intents:
         slots:
           camera: driveway
 
+  # ------------------------------------------------------------- internet gate
+  KiraInternetOff:
+    data:
+      - sentences:
+          - "internet off"
+          - "turn off the internet"
+          - "offline mode on"
+  KiraInternetOn:
+    data:
+      - sentences:
+          - "internet on"
+          - "turn on the internet"
+          - "offline mode off"
+
   # ------------------------------------------------------------- announcements
   KiraAnnounceKitchen:
     data:

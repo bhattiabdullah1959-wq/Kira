@@ -159,7 +159,8 @@ defaults. Hardware, installation and the no-Pi path:
 ## 6. Fast sentences
 
 `custom_sentences/en/kira.yaml` defines the phrasings HA should answer without the
-model: routines, quiet hours, gaming mode, camera checks, announcements. Every
+model: routines, quiet hours, gaming mode, internet on/off, camera checks,
+announcements. Every
 one is a latency win. Add the phrasings your household actually uses and delete
 the rest; a long file costs nothing but a short one is easier to trust.
 
