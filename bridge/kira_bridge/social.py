@@ -11,6 +11,7 @@ yes. Enforcement is in code because a prompt is not a security boundary:
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import logging
 import os
@@ -114,7 +115,7 @@ class SocialService:
             since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
             if self.store.social_writes_since(service, since) >= self.settings.social_writes_per_hour:
                 return {"blocked": True, "reason": "rate_capped"}
-            pending = self.store.pending_social()
+            pending = self._expire_stale(self.store.pending_social())
             if pending:
                 return {"blocked": True, "reason": "pending_confirmation",
                         "pending_id": pending["id"]}
@@ -159,6 +160,26 @@ class SocialService:
             return f"{verb}{where}: '{payload[:160]}'. Confirm?"
         return f"{verb}{where}. Confirm?"
 
+    @staticmethod
+    def _asked_at(action: dict[str, Any]) -> float | None:
+        """Unix time for asked_at. Stored UTC, so parse it as UTC, not local time."""
+        try:
+            return float(calendar.timegm(
+                time.strptime(str(action["asked_at"])[:19], "%Y-%m-%dT%H:%M:%S")
+            ))
+        except (KeyError, ValueError):
+            return None
+
+    def _expire_stale(self, pending: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Drop a pending action past its 60 s window so it cannot block new ones."""
+        if not pending:
+            return None
+        asked = self._asked_at(pending)
+        if asked is not None and (time.time() - asked) > 60:
+            self.store.decide_social(pending["id"], "declined", decided_by="system", reason="expired")
+            return None
+        return pending
+
     # -------------------------------------------------------------------- confirm
     async def confirm(self, action_id: str, decision: str, decided_by: str = "voice") -> dict[str, Any]:
         action = self.store.pending_social()
@@ -166,13 +187,10 @@ class SocialService:
             return {"state": "stale", "reason": "no matching pending action"}
 
         # 60 s and it is declined. Silence is never consent.
-        try:
-            asked = time.mktime(time.strptime(str(action["asked_at"])[:19], "%Y-%m-%dT%H:%M:%S"))
-            if (time.time() - asked) > 60:
-                self.store.decide_social(action_id, "declined", decided_by=decided_by, reason="expired")
-                return {"state": "declined", "reason": "expired"}
-        except (KeyError, ValueError):
-            pass
+        asked = self._asked_at(action)
+        if asked is not None and (time.time() - asked) > 60:
+            self.store.decide_social(action_id, "declined", decided_by=decided_by, reason="expired")
+            return {"state": "declined", "reason": "expired"}
 
         # Re-checked here, inside the decision, so a kill switch is not racy.
         if self.store.flag("social_off", default=True):

@@ -585,6 +585,18 @@ class Store:
         job_id = str(uuid.uuid4())
         stamp = now()
         with self._lock, self._connect() as conn:
+            # sha256 is unique in import_jobs. A rejected file may be dropped
+            # again: reuse its row instead of failing on the index.
+            existing = conn.execute(
+                "SELECT id FROM import_jobs WHERE sha256 = ?", (sha256,)
+            ).fetchone() if sha256 else None
+            if existing:
+                conn.execute(
+                    """UPDATE import_jobs SET path = ?, state = 'settled', reason = NULL,
+                       updated_at = ? WHERE id = ?""",
+                    (path, stamp, existing["id"]),
+                )
+                return str(existing["id"])
             conn.execute(
                 """INSERT INTO import_jobs (id, path, sha256, state, created_at, updated_at)
                    VALUES (?,?,?, 'settled', ?, ?)""",
@@ -602,9 +614,12 @@ class Store:
             )
 
     def import_by_sha(self, sha256: str) -> dict[str, Any] | None:
+        """A previous import that landed in the library. Rejected files may be retried."""
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT * FROM import_jobs WHERE sha256 = ?", (sha256,)
+                """SELECT * FROM import_jobs
+                   WHERE sha256 = ? AND state IN ('filed', 'scanned', 'matched')""",
+                (sha256,),
             ).fetchone()
         return dict(row) if row else None
 

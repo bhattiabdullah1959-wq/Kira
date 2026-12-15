@@ -67,12 +67,14 @@ class MusicRouter:
         override = (override or "").strip().lower() or None
 
         if override == "local":
-            return await self._play_one("local", query, player, room, None)
+            return await self._play_local(query, player, room, None)
 
         ok, reason = await self.gate.allowed(fresh=True)
         if not ok:
-            result = await self._play_one("local", query, player, room, "offline")
-            result["note"] = "internet down, playing from your local library"
+            result = await self._play_local(query, player, room, "offline")
+            result["note"] = ("internet down, playing from your local library"
+                              if result.get("ok") else
+                              "internet down and that is not in your local library")
             return result
 
         online = [s for s in self.order() if s != "local"]
@@ -92,21 +94,37 @@ class MusicRouter:
                         result["fallback_notice"] = True
                     return result
                 fallback_from = fallback_from or source
-            except (asyncio.TimeoutError, SourceFailed, Exception) as exc:  # noqa: BLE001
-                log.info("music source %s failed: %s", source, exc)
+            except asyncio.TimeoutError:
+                log.info("music source %s timed out", source)
                 self.store.record_music_play(
-                    query=query, source=source, outcome="timeout"
-                    if isinstance(exc, asyncio.TimeoutError) else "error",
+                    query=query, source=source, outcome="timeout",
                     room=room, fallback_from=fallback_from,
                 )
                 fallback_from = fallback_from or source
+            except Exception as exc:  # noqa: BLE001 - _play_one already recorded the failure
+                log.info("music source %s failed: %s", source, exc)
+                fallback_from = fallback_from or source
 
-        result = await self._play_one("local", query, player, room, fallback_from or "online")
-        result["note"] = ("online sources unreachable, playing from your local library"
-                          if fallback_from else "playing from your local library")
+        result = await self._play_local(query, player, room, fallback_from or "online")
+        if result.get("ok"):
+            result["note"] = ("online sources unreachable, playing from your local library"
+                              if fallback_from else "playing from your local library")
+        else:
+            result["note"] = ("online sources unreachable and that is not in your local library"
+                              if fallback_from else "that is not in your local library")
         if fallback_from:
             result["fallback_from"] = fallback_from
         return result
+
+    async def _play_local(self, query: str, player: str, room: str | None,
+                          fallback_from: str | None) -> dict[str, Any]:
+        """The last stop: a miss is a reported result, not a 500."""
+        try:
+            return await self._play_one("local", query, player, room, fallback_from)
+        except SourceFailed as exc:
+            return {"ok": False, "source": "local", "badge": "LOCAL",
+                    "player": player, "reason": str(exc),
+                    "matched_title": None, "latency_ms": None}
 
     def _player(self, room: str | None) -> str:
         override = self.store.get_setting("music_default_player")
@@ -124,13 +142,15 @@ class MusicRouter:
         started = time.monotonic()
         try:
             played = await adapter(query, player, self)
-        except SourceFailed as exc:
+        except Exception as exc:  # noqa: BLE001 - any adapter error fails this source only
             self.store.record_music_play(
                 query=query, source=source, outcome="error", room=room,
                 fallback_from=fallback_from,
                 latency_ms=int((time.monotonic() - started) * 1000),
             )
-            raise
+            if isinstance(exc, SourceFailed):
+                raise
+            raise SourceFailed(str(exc) or type(exc).__name__) from exc
         latency = int((time.monotonic() - started) * 1000)
         self.store.record_music_play(
             query=query, source=source, outcome="ok", room=room,
@@ -149,16 +169,20 @@ class MusicRouter:
 # --------------------------------------------------------------------- adapters
 async def _youtube(query: str, player: str, router: MusicRouter) -> dict[str, Any]:
     """Resolve and stream. Resolution only: `-g` returns a URL, never a file."""
-    proc = await asyncio.create_subprocess_exec(
-        router.settings.ytdlp_path, "--no-playlist", "--no-warnings",
-        "--print", "%(title)s", "-g", "-f", "bestaudio",
-        f"ytsearch1:{query}",
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            router.settings.ytdlp_path, "--no-playlist", "--no-warnings",
+            "--print", "%(title)s", "-g", "-f", "bestaudio",
+            f"ytsearch1:{query}",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as exc:
+        raise SourceFailed("yt-dlp is not available") from exc
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=router.settings.music_timeout_s)
     except asyncio.TimeoutError:
         proc.kill()
+        await proc.wait()
         raise
     if proc.returncode != 0:
         raise SourceFailed((err or b"").decode("utf-8", "replace")[:200] or "yt-dlp failed")

@@ -8,6 +8,7 @@ raw page text in the house agent's context.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import logging
@@ -47,8 +48,9 @@ def _public_host(host: str) -> bool:
             ip = ipaddress.ip_address(info[4][0])
         except ValueError:
             return False
-        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
-                or ip.is_reserved or ip.is_unspecified):
+        # is_global is False for private, loopback, link-local, multicast,
+        # reserved, unspecified and shared (100.64.0.0/10) ranges.
+        if not ip.is_global:
             return False
     return True
 
@@ -153,20 +155,31 @@ class WebTools:
             parsed = urlparse(current)
             if parsed.scheme not in {"http", "https"} or not parsed.hostname:
                 raise ValueError("only http(s) URLs with a host are allowed")
-            if not _public_host(parsed.hostname):
+            if not await asyncio.to_thread(_public_host, parsed.hostname):
                 raise PermissionError("blocked: not a public address")
-            resp = await self._client().get(current, follow_redirects=False)
-            if resp.status_code in (301, 302, 303, 307, 308):
-                location = resp.headers.get("location")
-                if not location:
-                    raise RuntimeError("redirect without a location")
-                current = urljoin(current, location)
-                continue
-            if resp.status_code >= 400:
-                raise RuntimeError(f"page returned {resp.status_code}")
-            if len(resp.content) > self.settings.page_max_bytes:
-                raise RuntimeError("page too large")
-            title, text = extract_text(resp.text)
+            try:
+                async with self._client().stream("GET", current, follow_redirects=False) as resp:
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        location = resp.headers.get("location")
+                        if not location:
+                            raise RuntimeError("redirect without a location")
+                        current = urljoin(current, location)
+                        continue
+                    if resp.status_code >= 400:
+                        raise RuntimeError(f"page returned {resp.status_code}")
+                    # Stop reading as soon as the limit is crossed; never load a
+                    # huge response into memory first.
+                    chunks: list[bytes] = []
+                    size = 0
+                    async for chunk in resp.aiter_bytes():
+                        size += len(chunk)
+                        if size > self.settings.page_max_bytes:
+                            raise RuntimeError("page too large")
+                        chunks.append(chunk)
+                    html = b"".join(chunks).decode(resp.encoding or "utf-8", "replace")
+            except httpx.HTTPError as exc:
+                raise RuntimeError(f"page unreachable: {exc}") from exc
+            title, text = extract_text(html)
             return {"url": current, "title": title, "text": text[: self.settings.page_max_chars]}
         raise RuntimeError("too many redirects")
 

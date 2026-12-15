@@ -1532,6 +1532,30 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Full review, stage 3: web, social, music and library layers.**
+- Social: confirmation expiry parsed the UTC `asked_at` with `time.mktime` (local
+  time), so in Europe/Berlin a fresh "yes" was declined as expired and in New York
+  expiry never happened. Now `calendar.timegm`. A stale pending action (older than
+  60 s) is expired before a new write is checked, so it cannot block writes forever.
+- Music: the local fallback and offline-local path catch `SourceFailed` into an
+  `ok: False` result (Jellyfin not configured or a miss was a 500); a failed source
+  is recorded once, not twice; an unexpected adapter error becomes `SourceFailed`;
+  a yt-dlp timeout reaps its child and a missing yt-dlp is reported.
+- Library: sha256, ffprobe, mutagen tags and file moves run in `asyncio.to_thread`
+  so a slow file cannot stall every request for 15 s. A rejected file can be dropped
+  again: `import_by_sha` matches imported states only and `create_import` reuses the
+  existing row for that sha. Quarantine keeps earlier same-name rejections
+  (`track-1.mp3`). Decline window and stamps use UTC (`timegm`/`gmtime`).
+- Web: `read` streams the body and stops at `page_max_bytes` (it downloaded the
+  whole thing first); `_public_host` rejects anything not `ip.is_global`, closing
+  `100.64.0.0/10`; the DNS check runs in a thread; network errors become
+  `RuntimeError("page unreachable")` instead of a 500.
+
+Evidence: bridge suite **122 passed** (10 new: TZ-stable social confirm, stale
+pending unblock, local miss result, offline local miss, repeated rejected drop,
+unique quarantine, UTC decline window, shared-range rejection, streamed size limit,
+network error mapping). Not verified: no real SearXNG, Jellyfin or yt-dlp here.
+
 **2026-12-15 — Full review, stage 2: bridge core correctness.**
 - `/v1/chat/completions` returns 422 for bad JSON, a non-object body or non-list
   `messages` (these raised 500 before). `/api/web/search` validates `limit` (integer,

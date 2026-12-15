@@ -13,6 +13,7 @@ files are moved aside and reported, never silently imported.
 from __future__ import annotations
 
 import asyncio
+import calendar
 import hashlib
 import json
 import logging
@@ -49,6 +50,10 @@ class ProbeResult:
 def _safe(value: str, fallback: str) -> str:
     cleaned = SAFE.sub("", (value or "").strip()).strip(" .")
     return cleaned[:80] or fallback
+
+
+def _utc_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 class Library:
@@ -103,13 +108,13 @@ class Library:
                           "played_from": played_from, "source_url": source_url}}
 
     def decline(self, item_id: str) -> dict[str, Any] | None:
-        return self.store.update_wanted(item_id, declined_at=time.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        return self.store.update_wanted(item_id, declined_at=_utc_now())
 
     def mark(self, item_id: str, status: str) -> dict[str, Any] | None:
         if status not in {"wanted", "bought", "added"}:
             raise ValueError("status must be wanted, bought or added")
         fields: dict[str, Any] = {"status": status}
-        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ")
+        stamp = _utc_now()
         if status == "bought":
             fields["bought_at"] = stamp
         if status == "added":
@@ -124,7 +129,7 @@ class Library:
     @staticmethod
     def _within_days(stamp: str, days: int) -> bool:
         try:
-            then = time.mktime(time.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S"))
+            then = calendar.timegm(time.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S"))
         except ValueError:
             return False
         return (time.time() - then) < days * 86400
@@ -143,17 +148,17 @@ class Library:
         if settle and (time.time() - stat.st_mtime) < 2:
             return {"state": "settled", "reason": "still copying", "path": str(path)}
 
-        digest = self._sha256(path)
+        digest = await asyncio.to_thread(self._sha256, path)
         if self.store.import_by_sha(digest):
             return await self._reject(path, "already imported", "duplicate")
 
         job_id = self.store.create_import(str(path), digest)
-        probe = self._probe(path)
+        probe = await asyncio.to_thread(self._probe, path)
         if not probe.ok:
             self.store.update_import(job_id, "rejected", reason=probe.reason or "corrupt")
             return await self._reject(path, probe.reason or "corrupt", probe.reason or "corrupt")
 
-        tags = {**(probe.tags or {}), **(self._tagger(path) or {})}
+        tags = {**(probe.tags or {}), **(await asyncio.to_thread(self._tagger, path) or {})}
         title = str(tags.get("title") or "").strip()
         artist = str(tags.get("artist") or "").strip()
         album = str(tags.get("album") or "").strip() or None
@@ -172,11 +177,11 @@ class Library:
             self.store.update_import(job_id, "rejected", reason="duplicate")
             return await self._reject(path, "destination exists", "duplicate")
 
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(path), str(destination))
-        destination.with_suffix(destination.suffix + ".json").write_text(json.dumps({
+        await asyncio.to_thread(destination.parent.mkdir, parents=True, exist_ok=True)
+        await asyncio.to_thread(shutil.move, str(path), str(destination))
+        await asyncio.to_thread(destination.with_suffix(destination.suffix + ".json").write_text, json.dumps({
             "original": path.name, "sha256": digest, "title": title,
-            "artist": artist, "album": album, "imported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "artist": artist, "album": album, "imported_at": _utc_now(),
         }, indent=2), encoding="utf-8")
         self.store.update_import(job_id, "filed")
 
@@ -191,8 +196,7 @@ class Library:
         match = self.store.find_wanted_match(artist, title)
         spoken = None
         if match:
-            self.store.update_wanted(match["id"], status="added",
-                                     added_at_lib=time.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            self.store.update_wanted(match["id"], status="added", added_at_lib=_utc_now())
             self.store.update_import(job_id, "matched", wanted_id=match["id"])
             spoken = f"Added {title} to your library."
             if self.ha is not None:
@@ -212,14 +216,23 @@ class Library:
 
     async def _reject(self, path: Path, why: str, reason: str) -> dict[str, Any]:
         try:
-            self.rejected.mkdir(parents=True, exist_ok=True)
             if path.exists():
-                shutil.move(str(path), str(self.rejected / path.name))
+                await asyncio.to_thread(self._quarantine, path)
         except OSError as exc:
             log.warning("could not quarantine %s: %s", path, exc)
         self.bus.publish({"type": "library", "action": "rejected",
                           "file": str(path), "reason": reason, "detail": why})
         return {"state": "rejected", "reason": reason, "detail": why, "path": str(path)}
+
+    def _quarantine(self, path: Path) -> None:
+        """Move a rejected file aside without overwriting an earlier rejection."""
+        self.rejected.mkdir(parents=True, exist_ok=True)
+        target = self.rejected / path.name
+        n = 1
+        while target.exists():
+            target = self.rejected / f"{path.stem}-{n}{path.suffix}"
+            n += 1
+        shutil.move(str(path), str(target))
 
     def _destination(self, artist: str, title: str, album: str | None, suffix: str) -> Path:
         artist_dir = _safe(artist, "Unknown Artist")

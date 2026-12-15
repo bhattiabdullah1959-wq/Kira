@@ -474,5 +474,162 @@ def test_router_refuses_live_questions_with_the_gate_closed(monkeypatch):
     assert "internet is switched off" in answer.text
 
 
+def test_social_confirmation_uses_utc_not_local_time(store):
+    store.set_flag("social_off", False)
+    calls = []
+
+    async def post(action, secret):
+        calls.append(action["id"])
+        return "posted"
+
+    social = social_with(store, executors={("youtube", "post"): post})
+    social.set_enabled("youtube", True, read_only=False)
+    old_tz = os.environ.get("TZ")
+    os.environ["TZ"] = "Europe/Berlin"
+    if hasattr(time, "tzset"):
+        time.tzset()
+    try:
+        asked = asyncio_run(social.request("youtube", "post", "@sam", "hi"))
+        done = asyncio_run(social.confirm(asked["pending_id"], "yes", "voice"))
+    finally:
+        if old_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old_tz
+        if hasattr(time, "tzset"):
+            time.tzset()
+    assert done["state"] == "done" and calls == [asked["pending_id"]]
+
+
+def test_stale_pending_action_does_not_block_a_new_request(store):
+    store.set_flag("social_off", False)
+    social = social_with(store, executors={
+        ("youtube", "post"): lambda action, secret: asyncio.sleep(0, result="posted"),
+    })
+    social.set_enabled("youtube", True, read_only=False)
+    old = asyncio_run(social.request("youtube", "post", "@sam", "old"))
+    with store._connect() as conn:
+        conn.execute(
+            "UPDATE social_actions SET asked_at = ? WHERE id = ?",
+            ("2020-01-01T00:00:00.000000Z", old["pending_id"]),
+        )
+    fresh = asyncio_run(social.request("youtube", "post", "@sam", "new"))
+    assert fresh["blocked"] is False and fresh["state"] == "asked"
+    rows = {row["id"]: row for row in store.recent_social_actions(10)}
+    assert rows[old["pending_id"]]["state"] == "declined"
+    assert rows[old["pending_id"]]["reason"] == "expired"
+
+
+def test_music_local_miss_is_reported_and_each_source_recorded_once(store):
+    async def fail(query, player, router):
+        raise SourceFailed("nope")
+
+    router = MusicRouter(settings, store, gate_up(store), EventBus(), ha=object(),
+                         adapters={"youtube": fail, "radio": fail, "local": fail})
+    result = asyncio_run(router.play("jazz"))
+    assert result["ok"] is False and result["source"] == "local"
+    assert "not in your local library" in result["note"]
+    plays = store.recent_music_plays(10)
+    assert sorted(play["source"] for play in plays) == ["local", "radio", "youtube"]
+
+
+def test_offline_local_miss_returns_a_result_not_an_exception(store):
+    async def fail(query, player, router):
+        raise SourceFailed("not in the local library")
+
+    router = MusicRouter(settings, store, gate_down(store), EventBus(), ha=object(),
+                         adapters={"local": fail})
+    result = asyncio_run(router.play("jazz"))
+    assert result["ok"] is False and result["source"] == "local"
+    assert "not in your local library" in result["note"]
+
+
+def test_rejected_file_can_be_dropped_again(store, tmp_path):
+    library = make_library(
+        store, tmp_path, probe=lambda p: ProbeResult(ok=False, reason="corrupt")
+    )
+    library.drop.mkdir(parents=True, exist_ok=True)
+    for name in ("one.mp3", "two.mp3"):
+        path = library.drop / name
+        path.write_bytes(b"same corrupt bytes")
+        os.utime(path, (time.time() - 30, time.time() - 30))
+        result = asyncio_run(library.import_file(path))
+        assert result["state"] == "rejected" and result["reason"] == "corrupt"
+    assert len(list(library.rejected.iterdir())) == 2
+
+
+def test_quarantine_does_not_overwrite_an_earlier_rejected_file(store, tmp_path):
+    library = make_library(
+        store, tmp_path, probe=lambda p: ProbeResult(ok=False, reason="corrupt")
+    )
+    library.drop.mkdir(parents=True, exist_ok=True)
+    path = library.drop / "track.mp3"
+    for payload in (b"first bad file", b"second bad file"):
+        path.write_bytes(payload)
+        os.utime(path, (time.time() - 30, time.time() - 30))
+        assert asyncio_run(library.import_file(path))["state"] == "rejected"
+    names = sorted(item.name for item in library.rejected.iterdir())
+    assert names == ["track-1.mp3", "track.mp3"]
+    assert (library.rejected / "track.mp3").read_bytes() == b"first bad file"
+
+
+def test_decline_window_uses_utc_stamps(store, tmp_path):
+    import calendar
+
+    old_tz = os.environ.get("TZ")
+    os.environ["TZ"] = "Europe/Berlin"
+    if hasattr(time, "tzset"):
+        time.tzset()
+    try:
+        library = make_library(store, tmp_path)
+        item = library.add(title="Song", artist="Band", played_from="youtube")["item"]
+        library.decline(item["id"])
+        again = library.offer(title="Song", artist="Band")
+    finally:
+        if old_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old_tz
+        if hasattr(time, "tzset"):
+            time.tzset()
+    stamp = store.wanted_item(item["id"])["declined_at"]
+    parsed = calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))
+    assert abs(parsed - time.time()) < 5
+    assert again["offer"] is False and again["reason"] == "recently_declined"
+
+
+def test_public_host_rejects_shared_and_private_ranges():
+    assert not web_module._public_host("100.64.0.1")
+    assert not web_module._public_host("192.168.1.20")
+    assert not web_module._public_host("127.0.0.1")
+    assert web_module._public_host("1.1.1.1")
+
+
+def test_web_read_stops_at_the_size_limit(store, monkeypatch):
+    monkeypatch.setattr(web_module, "_public_host", lambda host: True)
+    cfg = dataclasses.replace(settings, page_max_bytes=32)
+
+    def handler(request):
+        return httpx.Response(200, content=b"x" * 100,
+                              headers={"content-type": "text/html"})
+
+    web = WebTools(cfg, store, gate_up(store), EventBus(),
+                   http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    with pytest.raises(RuntimeError, match="page too large"):
+        asyncio_run(web.read("https://example.com/big"))
+
+
+def test_web_read_turns_network_errors_into_a_reported_error(store, monkeypatch):
+    monkeypatch.setattr(web_module, "_public_host", lambda host: True)
+
+    def handler(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    web = WebTools(settings, store, gate_up(store), EventBus(),
+                   http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    with pytest.raises(RuntimeError, match="page unreachable"):
+        asyncio_run(web.read("https://example.com/x"))
+
+
 def asyncio_run(coro):
     return asyncio.run(coro)
