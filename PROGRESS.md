@@ -5,7 +5,7 @@ Compose stack for a normal Linux box (`compose/ai-box`), and a Fedora bootc
 appliance image for a dedicated box (`appliance/`). Nothing talks to a cloud
 service: no accounts, no API keys, no telemetry.
 
-Last updated: 2026-12-14.
+Last updated: 2026-12-15.
 
 ## How this file is used
 
@@ -1531,6 +1531,25 @@ failure, empty answer); `npm run build` clean (tsc + vite, 534 kB bundle). Not v
 no real vision model was called and no browser was driven, so the capture path, the
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
+
+**2026-12-15 — Health check: each service proves who it is, and Hermes is on a published port.**
+`scripts/healthcheck.sh` sent `KIRA_TOKEN` as the bearer token to every auth-checked
+endpoint. Home Assistant's `/api/` needs `HASS_TOKEN` and Hermes' `/v1/capabilities` needs
+`API_SERVER_KEY` (written from `KIRA_HERMES_KEY`), so on a correct box both checks would
+have returned 401 and the health check would have called HA and Hermes DOWN. Each check
+now gets its own token from `.env`. Hermes' API port 8642 was also not published in
+`compose/ai-box/docker-compose.yml`, although the health check asks `127.0.0.1:8642` and
+README says the HA box reaches it; the port is now mapped as
+`${HERMES_PORT:-8642}:8642` and documented in `.env.example`. The health check reads
+`HERMES_PORT` for its default URL instead of hard-coding 8642.
+
+Evidence: a stub `curl` that returns 200 only when the request carries the matching
+token, three listening ports and a stub wake model. Healthy box: all 9 rows OK, exit 0,
+with hermes seeing `Authorization: Bearer hermes-secret` and HA seeing
+`Authorization: Bearer ha-secret`. Changing `KIRA_HERMES_KEY` to a wrong value:
+`hermes DOWN http 401`, everything else OK, exit 1. shellcheck and shfmt clean; compose
+re-parsed with PyYAML. Not verified: no real Home Assistant or Hermes, and compose was
+not run (no container tool here).
 
 **2026-12-14 — The panel shows its room, so a mistyped `?room=` is visible first.**
 The top strip has a small `room <name>` label next to the clock (11 px, same font as the

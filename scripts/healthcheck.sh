@@ -29,18 +29,22 @@ OLLAMA_PORT="$(env_val OLLAMA_PORT)"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
 FRIGATE_PORT="$(env_val FRIGATE_PORT)"
 FRIGATE_PORT="${FRIGATE_PORT:-5000}"
+HERMES_PORT="$(env_val HERMES_PORT)"
+HERMES_PORT="${HERMES_PORT:-8642}"
 HERMES_URL="$(env_val HERMES_URL)"
-HERMES_URL="${HERMES_URL:-http://127.0.0.1:8642}"
+HERMES_URL="${HERMES_URL:-http://127.0.0.1:${HERMES_PORT}}"
 HA_HOST="$(env_val HA_HOST)"
 HA_HOST="${HA_HOST:-127.0.0.1}"
-KIRA_TOKEN="$(env_val KIRA_TOKEN)"
+# Each service auth-checks with its own secret: HA needs the long-lived HASS_TOKEN,
+# Hermes needs API_SERVER_KEY (KIRA_HERMES_KEY). The bridge token is neither.
+HASS_TOKEN="$(env_val HASS_TOKEN)"
+KIRA_HERMES_KEY="$(env_val KIRA_HERMES_KEY)"
 
 JSON=0
 [ "${1:-}" = "--json" ] && JSON=1
 
 BRIDGE="http://127.0.0.1:${BRIDGE_PORT}"
 OLLAMA="http://127.0.0.1:${OLLAMA_PORT}"
-AUTH="Authorization: Bearer ${KIRA_TOKEN}"
 failures=0
 rows=()
 
@@ -53,11 +57,12 @@ BODY_FILE="$(mktemp "${TMPDIR:-/tmp}/kira-hc-body.XXXXXX")" || {
 }
 trap 'rm -f "$BODY_FILE"' EXIT
 
-check() { # check <name> <url> <auth?> [jq-ish grep]
-  local name="$1" url="$2" auth="${3:-}" pattern="${4:-}"
+check() { # check <name> <url> [token] [jq-ish grep]
+  local name="$1" url="$2" token="${3:-}" pattern="${4:-}"
   local code
-  if [ "$auth" = "auth" ]; then
-    code=$(curl -s -o "$BODY_FILE" -w '%{http_code}' --max-time 5 -H "$AUTH" "$url")
+  if [ -n "$token" ]; then
+    code=$(curl -s -o "$BODY_FILE" -w '%{http_code}' --max-time 5 \
+      -H "Authorization: Bearer ${token}" "$url")
   else
     code=$(curl -s -o "$BODY_FILE" -w '%{http_code}' --max-time 5 "$url")
   fi
@@ -74,9 +79,9 @@ check() { # check <name> <url> <auth?> [jq-ish grep]
 core_failures=0
 check "bridge" "$BRIDGE/healthz" "" "ok" || core_failures=$((core_failures + 1))
 check "ollama" "$OLLAMA/api/tags" "" "models" || core_failures=$((core_failures + 1))
-check "hermes" "${HERMES_URL}/v1/capabilities" "auth" "capabilities" ||
+check "hermes" "${HERMES_URL}/v1/capabilities" "$KIRA_HERMES_KEY" "capabilities" ||
   core_failures=$((core_failures + 1))
-check "homeassistant" "http://${HA_HOST}:8123/api/" "auth" "API running" ||
+check "homeassistant" "http://${HA_HOST}:8123/api/" "$HASS_TOKEN" "API running" ||
   core_failures=$((core_failures + 1))
 
 # Non-core: reported, not fatal.

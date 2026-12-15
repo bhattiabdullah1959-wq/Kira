@@ -91,6 +91,9 @@ services:
       - ../../config/hermes:/opt/data
     ports:
       - "${HERMES_DASHBOARD_PORT:-9119}:9119"   # only answers when enabled above
+      # The API server needs no LAN clients to work (the bridge shares this
+      # compose network), but scripts/healthcheck.sh asks it from the host.
+      - "${HERMES_PORT:-8642}:8642"
     shm_size: "1g"                              # browser tools need it
     extra_hosts:
       - "host.docker.internal:host-gateway"     # laptop/eGPU brain can be the host
