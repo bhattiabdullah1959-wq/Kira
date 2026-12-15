@@ -1532,6 +1532,15 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Removed the invalid `wyoming:` block from the Home Assistant config.**
+`config/homeassistant/configuration.yaml` listed the three AI-box Wyoming services
+under a `wyoming:` key. Home Assistant's Wyoming integration has
+`CONFIG_SCHEMA = cv.empty_config_schema("wyoming")` (checked in core 2026.11.3), so a
+list there fails the configuration check; the services are config entries added in
+the UI, which docs/home-assistant.md and install-ha-box.sh already told the user to
+do. The block is gone and a comment says why. Not verified: no Home Assistant here
+to run the check against.
+
 **2026-12-15 — Health check: each service proves who it is, and Hermes is on a published port.**
 `scripts/healthcheck.sh` sent `KIRA_TOKEN` as the bearer token to every auth-checked
 endpoint. Home Assistant's `/api/` needs `HASS_TOKEN` and Hermes' `/v1/capabilities` needs
