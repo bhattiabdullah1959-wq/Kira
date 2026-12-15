@@ -189,11 +189,13 @@ prepare() {
 models() {
   [ -s "$CONF/.env" ] || die "$CONF/.env is missing; run: kira prepare"
   local compose=(docker compose -f "$COMPOSE_FILE")
-  local brain vision
+  local brain vision ollama_port
   brain="$(env_val KIRA_BRAIN_MODEL)"
   brain="${brain:-hermes3:8b-64k}"
   vision="$(env_val KIRA_VISION_MODEL)"
   vision="${vision:-qwen2.5vl:7b}"
+  ollama_port="$(env_val OLLAMA_PORT)"
+  ollama_port="${ollama_port:-11434}"
 
   "${compose[@]}" up -d ollama
 
@@ -206,7 +208,10 @@ models() {
   "${compose[@]}" exec -T ollama ollama pull "$vision" ||
     warn "vision model pull failed; camera descriptions stay unavailable"
 
-  "${compose[@]}" exec -T ollama curl -fsS http://127.0.0.1:11434/api/generate \
+  # curl runs on the host: the ollama image has no curl in it (it adds only
+  # ca-certificates, libvulkan1 and libopenblas0 to ubuntu:24.04).
+  curl -fsS "http://127.0.0.1:${ollama_port}/api/generate" \
+    -H "Content-Type: application/json" \
     -d "{\"model\":\"$brain\",\"keep_alive\":\"24h\"}" >/dev/null ||
     warn "warm-up request failed; the first answer after boot will be slow"
 

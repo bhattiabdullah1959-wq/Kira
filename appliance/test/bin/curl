@@ -54,6 +54,16 @@ if [ -n "${DOCKER_STUB_DIR:-}" ] && [ -f "$DOCKER_STUB_DIR/health-fail" ]; then
   esac
 fi
 
+# `kira models` warms the brain with a host curl; fail-warmup models that failing.
+if [ -n "${DOCKER_STUB_DIR:-}" ] && [ -f "$DOCKER_STUB_DIR/fail-warmup" ]; then
+  case "$url" in
+    */api/generate)
+      printf 'curl: (22) The requested URL returned error: 500\n' >&2
+      exit 22
+      ;;
+  esac
+fi
+
 case "$write_out" in
   "") : ;; # status-only call: success is the answer
   *http_code*) printf 200 ;;

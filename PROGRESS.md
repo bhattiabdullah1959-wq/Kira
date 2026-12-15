@@ -30,7 +30,7 @@ else is listed under "Not verified" and never described as working.
 | Version pins | every container on an exact release tag, plus a kernel-exact akmods tag and a digest tag for BIB | 14 manifest lookups, all HTTP 200; a bogus tag returns 404, so the check discriminates |
 | Appliances | `appliance/Containerfile`, 3 systemd units, `config.toml`, qcow2 target, `kira-acceptance` | `make check` green; image **not built** |
 | Guards | `make check` covers unit names, compose mount paths, `.dockerignore`, `.env.example` sourcing + JSON, single `.env` parser and its sourcing | 8 negative tests, each fails with the expected single reason |
-| Release verdicts | `kira verify`, `kira-acceptance` and `kira update` all ask `appliance/checks.sh`: six facts about what the box runs, five about whether it works (healthz, media mount, ownership, `.env` mode, secrets present). 53 runs in `appliance/test/run.sh` (38 verdicts, 15 stub refusals) assert every one, every `kira` verb, `kira prepare`'s second run, `--json` and every guard, run by `make check` | passes against a stub engine; no image built, no container started, no real curl or mountpoint |
+| Release verdicts | `kira verify`, `kira-acceptance` and `kira update` all ask `appliance/checks.sh`: six facts about what the box runs, five about whether it works (healthz, media mount, ownership, `.env` mode, secrets present). 54 runs in `appliance/test/run.sh` (39 verdicts, 15 stub refusals) assert every one, every `kira` verb, `kira prepare`'s second run, `--json` and every guard, run by `make check` | passes against a stub engine; no image built, no container started, no real curl or mountpoint |
 | Suite sensitivity | `make mutants` breaks thirteen behaviours in a temporary copy — stamps, verdicts, an unhealthy bridge, an ownership mismatch, an empty secret, warnings, a guard, a fatal error — and requires the suite to fail in the assertion each mutation names | 13/13 caught in 68 s; a mutation that changes nothing is refused before any suite run |
 | Shell lint | `make check` runs `shellcheck -x --source-path=SCRIPTDIR` (0.11.0) and `shfmt -i 2 -ci -d` (3.14.1) over 21 shell files: the 12 in `appliance/` and the 9 in `scripts/` (including `satellite/`). Both lists are wildcards, so a new script is gated on arrival | 25 findings fixed, then clean; an unquoted expansion, an indented line and an unguarded `cd` each fail the gate |
 | Installer media root | `install-ai-box.sh` resolves `KIRA_MEDIA_ROOT` once and uses that one value for the existence check, the folder creation and the log line | stage-5 run (3 cases, HEAD vs fixed), below |
@@ -1531,6 +1531,17 @@ failure, empty answer); `npm run build` clean (tsc + vite, 534 kB bundle). Not v
 no real vision model was called and no browser was driven, so the capture path, the
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
+
+**2026-12-15 — `kira models` warms the brain with host curl too.** The appliance's own model
+command still ran `docker compose exec -T ollama curl ...`, which fails on the Ollama image
+(no curl there), behind `|| warn`. It now reads `OLLAMA_PORT` and calls
+`http://127.0.0.1:<port>/api/generate` from the host, the same as `install-ai-box.sh`.
+
+Evidence: `make -C appliance check` green — 54 stub runs (one new: `fail-warmup` gives the
+"warm-up request failed" warning and still exits 0); the curl stub now models
+`http://127.0.0.1:11434/api/generate`, and the docker stub no longer accepts `exec ... curl`,
+so a revert would be refused by the stub. `systemd-analyze` is absent here, so the gate ran
+without `STRICT=1`. Not verified: no real Ollama or Docker.
 
 **2026-12-15 — Her voice is set up and tested through a real Wyoming server.**
 The default voice is `en_US-lessac-medium` (`PIPER_VOICE` in `.env`; compose passes

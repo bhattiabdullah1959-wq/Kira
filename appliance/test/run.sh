@@ -73,7 +73,7 @@ chmod 600 "$work/conf/.env"
 # What the stubs are allowed to answer. Each stub exits 2 on anything outside its
 # list, because a stub that answers anything makes every wrong URL, unit name and
 # argument pass.
-export STUB_URLS="http://127.0.0.1:$bridge_port/healthz http://127.0.0.1:$bridge_port/v1/chat/completions http://127.0.0.1:$panel_port/ http://$ha_host:8123/api/"
+export STUB_URLS="http://127.0.0.1:$bridge_port/healthz http://127.0.0.1:$bridge_port/v1/chat/completions http://127.0.0.1:$panel_port/ http://$ha_host:8123/api/ http://127.0.0.1:11434/api/generate"
 export STUB_MEDIA="$work/srv/media"
 
 # The scripts hardcode /usr/share/kira and friends; redirect the copies, and
@@ -598,6 +598,15 @@ flag "fail-pull.qwen2.5vl:7b"
 run_cmd "$k" models
 want_rc 0
 want "vision model pull failed"
+want "models ready: hermes3:8b-64k"
+
+name="models: a failed warm-up warns and still finishes"
+stub_reset
+healthy
+flag "fail-warmup"
+run_cmd "$k" models
+want_rc 0
+want "warm-up request failed"
 want "models ready: hermes3:8b-64k"
 
 # ==========================================================================

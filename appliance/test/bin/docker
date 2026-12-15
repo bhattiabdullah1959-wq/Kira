@@ -99,10 +99,11 @@ case "$cmd" in
         exit 0
         ;;
       exec)
-        # compose exec -T SERVICE PROGRAM ... — `kira models` runs ollama and curl this
-        # way. Failures are per model (`fail-pull.<model>`, `fail-create.<model>`) and
-        # per step (`fail-warmup`), because "the pull failed" is only meaningful if the
-        # stub knows which pull.
+        # compose exec -T SERVICE PROGRAM ... — `kira models` runs ollama this way.
+        # Failures are per model (`fail-pull.<model>`, `fail-create.<model>`), because
+        # "the pull failed" is only meaningful if the stub knows which pull. The warm-up
+        # is a host curl now (the ollama image has no curl), so `fail-warmup` lives in
+        # the curl stub.
         shift || true # past the word "exec" itself
         while [ $# -gt 0 ]; do case "$1" in -T) shift ;; *) break ;; esac done
         svc="${1:-}"
@@ -125,10 +126,6 @@ case "$cmd" in
                 ;;
               *) unknown "ollama $act" ;;
             esac
-            ;;
-          curl)
-            [ -f "$d/fail-warmup" ] && exit 1
-            exit 0
             ;;
           *) unknown "exec $prog" ;;
         esac
