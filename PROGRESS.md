@@ -1532,6 +1532,16 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Dropped the wake-word flag that does nothing.** Both the compose command and
+the satellite installer passed `--preload-model kira` to
+`rhasspy/wyoming-openwakeword:2.1.0`. In v2.1.0 the option is marked deprecated and never
+read (checked in `wyoming_openwakeword/__main__.py`); custom `.tflite` models in
+`--custom-model-dir` are discovered at start-up instead. The flag is gone from both places,
+and the compose file says why so it is not added back.
+
+Evidence: `make -C appliance check` green (21 shell files linted, 54 stub runs). Not
+verified: no wake-word container was run.
+
 **2026-12-15 — The system card can show the RTX 3060 now.** `gpu_metrics()` only read AMD's
 sysfs (`/sys/class/drm/card*/device/gpu_busy_percent`), so on the specified NVIDIA box the
 panel's gpu/vram/temp rows were always n/a or —. It now asks `nvidia-smi --query-gpu=...`

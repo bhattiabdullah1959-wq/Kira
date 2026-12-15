@@ -180,7 +180,6 @@ WorkingDirectory=${HOME_DIR}/wyoming-openwakeword
 ExecStart=${HOME_DIR}/wyoming-openwakeword/script/run \\
   --uri tcp://127.0.0.1:10400 \\
   --custom-model-dir ${HOME_DIR}/wyoming-openwakeword/custom \\
-  --preload-model ${WAKE_MODEL} \\
   --threshold 0.6
 Restart=always
 RestartSec=2

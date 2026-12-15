@@ -276,10 +276,11 @@ services:
     <<: *restart
     image: rhasspy/wyoming-openwakeword:2.1.0
     container_name: kira-openwakeword
+    # No --preload-model: 2.1.0 marks it deprecated and never reads it. Custom
+    # .tflite models in /custom (here kira.tflite) are discovered at start-up.
     command: >
       --uri tcp://0.0.0.0:10400
       --custom-model-dir /custom
-      --preload-model kira
       --threshold ${WAKE_THRESHOLD:-0.6}
     volumes:
       - ../../config/wakeword:/custom:ro
