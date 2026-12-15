@@ -98,7 +98,11 @@ Back up three things and you can rebuild in an evening:
 
 1. Home Assistant snapshots (Settings → System → Backups) — to a NAS, not the
    same disk.
-2. The AI box's `data/` (bridge SQLite, Frigate recordings) and `config/hermes/`
-   (memory files `MEMORY.md` / `USER.md`, which are the household's preferences).
+2. The AI box's state: the `bridge-data` Docker volume (bridge SQLite at
+   `/data/kira.sqlite3`; `scripts/backup-kira.sh` makes a checked online copy
+   when the DB is a host file, as in a local checkout) and the `frigate-db`
+   volume, the media disk `$KIRA_MEDIA_ROOT` (Frigate recordings, `music/`,
+   `drop/`), and `config/hermes/` (memory files `MEMORY.md` / `USER.md`, which
+   are the household's preferences).
 3. This repository, with your rendered `config/hermes/config.yaml` and `.env`
    kept out of git but backed up somewhere safe.

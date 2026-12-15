@@ -16,7 +16,8 @@ gate; no model calls the internet, a social API or a media source directly.
 
 ## Setup
 
-1. `openssl rand -hex 32` → `SEARXNG_SECRET` in `.env`.
+1. `SEARXNG_SECRET`: `install-ai-box.sh` generates a random one in `.env` when
+   it is blank. When editing `.env` by hand, set it to `openssl rand -hex 32`.
 2. `KIRA_RESEARCH_KEY` in `.env` (any long random string). The research profile
    uses it; the house profile never sees it.
 3. `docker compose --env-file .env -f compose/ai-box/docker-compose.yml up -d searxng chromium hermes-research`.
@@ -128,5 +129,5 @@ library." Duplicates, corrupt files and untaggable files go to
 No Docker, GPU, Home Assistant, Jellyfin, YouTube or Chromium sidecar in this
 environment. Search, page reads, social confirmation, the gate, source order and
 the importer are unit-tested with injected fakes; the compose services and the
-real YouTube/Jellyfin calls are not. `docs/manual-steps.md` lists the checks to
-run on the real boxes.
+real YouTube/Jellyfin calls are not. The "What is verified, and what is not"
+section of `README.md` lists what still has to be run on the real boxes.

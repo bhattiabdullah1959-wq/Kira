@@ -40,9 +40,9 @@ and the only one of the two that answers with no internet and no account.
 | Remote use | LAN only | Telegram bot for text or voice when away |
 | Screen | KIRA CORE wall panel, LAN, no internet needed | Floating orb plus full-screen HUD at `localhost:5173/jarvis` |
 | Accounts and keys | None. No API keys exist to obtain | NVIDIA developer key (free tier), optional OpenRouter key; OmniRoute login-free locally |
-| Data leaving the house | NTP, and whatever your own HA integrations do | The text of each question sent to a cloud model, unless you pick Ollama only |
+| Data leaving the house | NTP, the bridge's 30 s connectivity probe (two public HTTPS URLs, `KIRA_NET_PROBES`), and whatever your own HA integrations do | The text of each question sent to a cloud model, unless you pick Ollama only |
 | Licence | MIT | Apache-2.0 (a derivative of Stanford's OpenJarvis) |
-| Age and size | 20+ stages, 89 bridge tests, 53 stub runs, 13/13 mutants | Repo created 2026-11-28, 2 commits at the time of writing |
+| Age and size | 20+ stages, 122 bridge tests, 54 stub runs, 13/13 mutants | Repo created 2026-11-28, 2 commits at the time of writing |
 | Known status | Image never built, no hardware run yet (see `PROGRESS.md`) | Not installed or tested by me |
 
 ## What the reel says, checked
@@ -69,9 +69,10 @@ and the only one of the two that answers with no internet and no account.
    about 0.1 s without a model.
 5. **Remote channel.** The Telegram bot works when you are not home. KIRA is
    LAN only by design.
-6. **Guard rails that KIRA does not have.** Secrets, OTPs and card numbers are
-   redacted before anything reaches a cloud model; side effects wait for a
-   "yes"; there is an action log.
+6. **Guard rails that KIRA only partly has.** Secrets, OTPs and card numbers are
+   redacted before anything reaches a cloud model — KIRA has no redaction.
+   KIRA's yes-before-acting, kill switch and action log cover social writes
+   only, not every side effect.
 
 ## Where KIRA is ahead of Ultron
 
@@ -98,8 +99,9 @@ Effort is a guess, not a measurement.
    Note: with no cloud client, this protects only the local model and the
    transcript in SQLite, so it is a privacy-file tidy-up rather than a fix.
 2. **An approval gate for actions that are hard to undo.** Low effort. KIRA
-   today has no confirmation step; a scene or announcement is harmless, but a
-   future unlock, alarm-disarm or file action is not. Better to have the
+   has the pattern for social writes (read-back, fresh "yes" within 60 s, action
+   log) but not for house actions; a scene or announcement is harmless, but a
+   future unlock, alarm-disarm or file action is not. Better to widen the
    pattern before the first dangerous skill exists.
 3. **Look-at-this on demand.** Built on 2026-12-11: **Look at screen** in the
    panel's Transcript header sends one frame of a screen you pick to the local

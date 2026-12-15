@@ -19,7 +19,7 @@ No new stack was invented: this is the hardware and software already chosen in t
 | HA device access | Hermes `homeassistant` plugin (`ha_*` tools) | the supported, maintained integration; no custom bridge needed for tool calls |
 | HA ↔ Hermes glue | **KIRA bridge** (FastAPI, this repo) | Assist needs an OpenAI-compatible conversation agent; the bridge routes fast→HA, slow→Hermes and streams UI events |
 | vision | `qwen2.5vl:7b` on Ollama, called by the bridge | describes an unknown person from a Frigate snapshot without a cloud OCR/VLM |
-| NVR | Frigate (`-rocm` image) | person detection on the RX 7600, snapshots for vision, MQTT events for automation |
+| NVR | Frigate (`ghcr.io/blakeblackshear/frigate:0.18.3`, CPU detector by default) | person detection on the CPU (TensorRT optional), snapshots for vision, MQTT events for automation |
 | Zigbee | Sonoff Zigbee 3.0 dongle → ZHA (default) or Zigbee2MQTT | both supported; ZHA keeps it inside HA with no broker, Z2M is switchable |
 | UI | KIRA CORE: Vite + TypeScript + Three.js + Tailwind, own container | the brief's stack; static bundle, offline, connects to HA over WebSocket |
 | web search | SearXNG container (`searxng/searxng`), JSON API | self-hosted metasearch; no account, no key, no profile; the query is the only thing that leaves the LAN |
@@ -233,13 +233,13 @@ Jobs (bridge, asyncio loop): status poll every 5 s; Wyoming `describe` every 30 
 
 ## The parts that bite
 
-- **Latency, not correctness.** `hermes3:8b` on an 8 GB RX 7600 is the whole risk. The fast path must stay on HA, the model must stay warm (`OLLAMA_KEEP_ALIVE=24h`), and the bridge must time out gracefully ("I'm still thinking about that one") instead of leaving a satellite silent. Measured target: built-in intent p95 < 1.5 s, Hermes turn p95 < 8 s.
+- **Latency, not correctness.** `hermes3:8b` at 64k context on the 12 GB RTX 3060 is the whole risk. The fast path must stay on HA, the model must stay warm (`OLLAMA_KEEP_ALIVE=24h`), and the bridge must time out gracefully ("I'm still thinking about that one") instead of leaving a satellite silent. Measured target: built-in intent p95 < 1.5 s, Hermes turn p95 < 8 s.
 - **Context window.** Ollama defaults to 2048 tokens; Hermes wants 64k. `num_ctx 65536` with q8 KV cache and flash attention, at the cost of partial CPU offload. Documented, checkable with `ollama ps`. This is the single most common silent failure.
 - **Two writers, one Hermes home.** Memory files are loaded at session start; never point two gateways at one `~/.hermes`. One profile, one gateway.
 - **Multi-turn state.** Assist's `conversation_id` is per-pipeline-run; Hermes' API is stateless per request unless a session header is used. The bridge sends `X-Hermes-Session-Id: kira-<household>` so follow-ups ("and the kitchen too") actually land in context, and keeps its own short rolling window as a fallback.
 - **Timers firing while speaking.** HA timers are the truth; the satellite must not talk over itself. Announce through `assist_satellite.announce`, which queues on the device.
 - **Camera alerts at 3 a.m.** Severity, quiet hours and de-duplication (Frigate `cooldown` + bridge event id) are required, or the feature gets muted and never comes back.
-- **Vision model cost.** A VLM on 8 GB shares VRAM with the brain. `OLLAMA_MAX_LOADED_MODELS=2` plus a short `keep_alive` for the VLM avoids thrashing; worst case the brain reloads. Alternative documented: describe on the CPU.
+- **Vision model cost.** A VLM on the 12 GB card shares VRAM with the brain. `OLLAMA_MAX_LOADED_MODELS=2` plus a short `keep_alive` for the VLM avoids thrashing; worst case the brain reloads. Alternative documented: describe on the CPU.
 - **Zigbee dongle ownership.** Only one process can own `/dev/ttyUSB0`. ZHA (in HA OS) and Zigbee2MQTT are mutually exclusive; the repo defaults to ZHA and documents the switch.
 - **Pi Zero 2 W under load.** Local wake word + VAD + opus streaming is near the CPU ceiling; noise suppression stays at Medium, no on-device STT.
 - **The gate is the product.** A captive portal resolves DNS and lies about the rest; a 30 s-old `internet_up` is wrong exactly when it matters. Hence DNS *and* HEAD, a fresh check before every gated call, a 3 s budget, typed reasons, and the requirement that every reason maps to a spoken sentence. The turn must end even when the network does not.
@@ -254,7 +254,7 @@ Jobs (bridge, asyncio loop): status poll every 5 s; Wyoming `describe` every 30 
 - **Spotify's terms.** Metadata only. The tempting "just download it" route was rejected in `library-spec.md` with the evidence, and the architecture has no path for it.
 - **Chromium sidecar cost.** A headless browser on the AI box shares RAM with Ollama. One page at a time, recycle every N loads, and keep the static-page `httpx` short-circuit.
 - **Token handling.** The dashboard runs on the LAN with a long-lived HA token. It is generated at container start into `config.json`, never committed, and the container is not published to the internet.
-- **ROCm.** Frigate's `-rocm` image and Ollama's ROCm build compete for the same GPU; if HSA errors appear, the documented fallback is Frigate on CPU detection (person only) while Ollama keeps the GPU.
+- **GPU sharing.** Ollama runs on the RTX 3060 through the NVIDIA container toolkit (CUDA, not ROCm); Frigate's detector defaults to CPU so detection and the model do not compete for VRAM. If TensorRT detection is enabled later, both share the card; if CUDA errors appear, the documented fallback is Frigate on CPU detection (person only) while Ollama keeps the GPU.
 
 ## Build order
 

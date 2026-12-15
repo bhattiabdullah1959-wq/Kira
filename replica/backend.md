@@ -45,8 +45,9 @@ what exists, what deliberately does not, and the evidence for each claim.
       verifies `integrity_check`, and keeps 14. Run it from cron/systemd timer;
       back up `data/music` with the normal file backup. Verified locally against
       a copy of the migrated database.
-- [ ] Host-level daily backups: to be enabled on the real ai-box (documented in
-      `docs/manual-steps.md`).
+- [ ] Host-level daily backups: to be enabled on the real ai-box (see the
+      Backups section of `docs/ha-box.md` and the header of
+      `scripts/backup-kira.sh`).
 
 ## Payments
 

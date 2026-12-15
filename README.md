@@ -5,8 +5,9 @@ A whole-house voice assistant that runs in your own house.
 You say **"KIRA"**. A Raspberry Pi in the room hears it, the house's own machine
 transcribes it, Home Assistant does the simple things instantly, and a local
 Hermes Agent model handles anything that needs a thought. It answers out loud
-through Piper. Nothing leaves the LAN: no account, no subscription, no ads,
-no telemetry, no API keys, MIT licensed.
+through Piper. Nothing leaves the LAN except the connectivity probe the optional
+web gate runs (two public HTTPS URLs every 30 s; see `KIRA_NET_PROBES` below):
+no account, no subscription, no ads, no telemetry, no API keys, MIT licensed.
 
 KIRA rebuilds the day-to-day jobs people actually use a smart speaker for —
 lights, scenes, timers, alarms, reminders, lists, weather, questions,
@@ -281,9 +282,12 @@ docker exec kira-ollama ollama ps  # model loaded, context, GPU/CPU split
   known alias before Home Assistant sees it and answers "which room is X"
   locally. If one name is listed for two targets, KIRA asks which one. Other
   unknown room names still go to Home Assistant, which owns the area registry.
-- The only internet traffic in normal use is NTP and whatever your own HA
-  integrations do. Weather is whatever HA's weather entity provides — if that is
-  a cloud integration, that is the leak, not KIRA.
+- In normal use the internet traffic is NTP, the bridge's connectivity probe
+  for the optional web/social gate (`KIRA_NET_PROBES`, two public HTTPS URLs
+  every `KIRA_NET_INTERVAL_S` = 30 s), and whatever your own HA integrations do.
+  Point `KIRA_NET_PROBES` at a LAN URL to keep the probe inside the house.
+  Weather is whatever HA's weather entity provides — if that is a cloud
+  integration, that is the leak, not KIRA.
 
 ## Troubleshooting
 
@@ -300,7 +304,7 @@ docker exec kira-ollama ollama ps  # model loaded, context, GPU/CPU split
 
 ## What is verified, and what is not
 
-Built and tested here: the bridge's routing, auth and degradation paths (105
+Built and tested here: the bridge's routing, auth and degradation paths (122
 Python tests), the panel's TypeScript build, and its rendered layout, console
 cleanliness and accessibility in a headless browser at desktop and phone widths.
 The theme passes WCAG AA on every text pair. The default Piper voice was
