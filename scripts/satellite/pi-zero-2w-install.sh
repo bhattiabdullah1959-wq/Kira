@@ -28,10 +28,16 @@ if [ "$(uname -m)" != "aarch64" ]; then
   echo "[kira]          (other) -> Raspberry Pi OS (64-bit) Lite."
 fi
 
-# Lower the CPU governor ceiling only if it is already on demand; the Zero is
-# thermally limited and the wake model is bursty.
-if [ -w /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ]; then
-  echo ondemand | sudo tee /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor >/dev/null || true
+# Use the ondemand governor when the kernel offers it: the Zero 2 W is
+# thermally limited and the wake model is bursty. Some Pi kernels only expose
+# schedutil/powersave, so leave anything else alone and say so.
+GOV=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+if [ -w "$GOV" ] && [ "$(cat "$GOV")" != ondemand ]; then
+  if echo ondemand | sudo tee "$GOV" >/dev/null 2>&1; then
+    echo "[kira] CPU governor set to ondemand"
+  else
+    echo "[kira] CPU governor is $(cat "$GOV"); ondemand is not available, leaving it"
+  fi
 fi
 
 exec bash "${DIR}/install-satellite.sh" \

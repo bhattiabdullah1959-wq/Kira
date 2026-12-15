@@ -94,6 +94,10 @@ case "$ACTION" in
     done
     warm
     "${COMPOSE[@]}" start frigate >/dev/null 2>&1 && say "frigate started"
+    # Undo any earlier `remote` override: render Hermes from .env again, then
+    # restart it so it stops pointing at the laptop.
+    ./scripts/render-hermes-config.sh
+    "${COMPOSE[@]}" restart hermes >/dev/null && say "hermes restarted on the .env endpoint"
     set_mode local
     say "gaming mode off. KIRA is thinking again."
     ;;

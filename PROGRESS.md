@@ -1532,6 +1532,42 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Full review, stage 5: panel, ops and installers.**
+- Panel transcript: a typed dashboard command was pushed locally *and* arrives as
+  the bridge's `transcript` WebSocket event, so every line showed twice. Removed
+  the local push. A freshly opened panel was blank until the next turn: on WS
+  open it now fetches `/api/state` and seeds the last 40 transcript lines (only
+  if the snapshot is at least as long as what arrived live meanwhile).
+- Low power: restoring the stored preference clicked the button, which toggled a
+  panel that had booted low back to high, and a stored "off" was ignored. Both
+  directions now call one setter.
+- nginx: `X-Content-Type-Options` and `Referrer-Policy` were dropped in every
+  location that sets `Cache-Control` (nginx `add_header` inheritance); repeated
+  in each location with `always`.
+- `config.json` entrypoint: values were interpolated raw (a quote or backslash
+  produced invalid JSON) and `lowPower` came from the shell; values are now
+  escaped and `lowPower` is a JSON boolean (config.ts does `Boolean(raw.lowPower)`, so
+  the string "0" would be true).
+- `gaming-mode.sh off` now re-renders Hermes config from `.env` and restarts
+  `hermes`, undoing an earlier `remote`.
+- `appliance/kira`: `models` waits up to 30 s for `/api/tags` before pulling or
+  creating a model; `prepare` prints the HASS_TOKEN hint only when it is empty
+  and stops passing the removed vision template variable. The stub harness now
+  allows the `/api/tags` URL.
+- Pi Zero installer: sets the governor to `ondemand` only when it differs, and
+  says so when the kernel does not offer it.
+- `.dockerignore` for `bridge/` and `kira-core/`; kira-core base images pinned by
+  index digest (`node:22-alpine` `sha256:2dcba0c1…`, `nginx:1.27-alpine`
+  `sha256:65645c7b…`, resolved 2026-12-15).
+- Root installers formatted with shfmt, two SC2015 sites fixed, and added to the
+  appliance Makefile lint gate (21 → 23 host shell files).
+
+Evidence: `cd kira-core && npm run build` exit 0 (`tsc --noEmit` + vite build);
+`make -C appliance check` exit 0 (54 stub runs, 23 shell files linted); the
+entrypoint tested under `/bin/sh` and parsed with `json.load` for quote/backslash
+and 1/0. Not verified: no browser or e2e run of the panel, no Docker build (so
+the digest pins are untested here), no live `gaming-mode.sh remote/off` run.
+
 **2026-12-15 — Full review, stage 4: Home Assistant and Hermes config.**
 - Wake alarm: `kira_alarm_weekend` existed but was not a trigger, while the
   weekday helper rang every day. The automation now has two time triggers

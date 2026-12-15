@@ -150,6 +150,7 @@ export class LiveBackend implements Backend {
     ws.onopen = () => {
       this.retry = 0;
       this.emit({ type: 'link', connected: true, mock: false });
+      void this.loadHistory();
     };
 
     ws.onmessage = (message) => {
@@ -175,6 +176,30 @@ export class LiveBackend implements Backend {
     this.retry = Math.min(this.retry + 1, 6);
     const delay = [1000, 2000, 5000, 10_000, 20_000, 30_000][this.retry - 1] ?? 30_000;
     this.reconnectTimer = window.setTimeout(() => this.openBridge(), delay);
+  }
+
+  /** Seed a freshly opened panel with the transcript the bridge already has. */
+  private async loadHistory(): Promise<void> {
+    try {
+      const resp = await fetch(`${this.config.bridgeUrl}/api/state`, {
+        headers: { Authorization: `Bearer ${this.config.bridgeToken}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as { transcript?: TranscriptLine[] };
+      if (!Array.isArray(data.transcript)) return;
+      const history = data.transcript.slice(-40).map((line) => ({
+        ...line,
+        created_at: line.created_at ?? new Date().toISOString(),
+      }));
+      // Do not let an older snapshot replace lines that arrived live meanwhile.
+      if (history.length >= this.transcript.length) {
+        this.transcript = history;
+        this.emit({ type: 'transcript' });
+      }
+    } catch {
+      /* history is a convenience; live events still flow */
+    }
   }
 
   private handleBridge(message: Record<string, unknown>): void {
@@ -278,8 +303,8 @@ export class LiveBackend implements Backend {
       });
       if (!resp.ok) throw new Error(`bridge ${resp.status}`);
       const result = (await resp.json()) as KiraCommandResult;
-      this.pushTranscript({ role: 'user', text });
-      this.pushTranscript({ role: 'kira', text: result.text, engine: result.engine });
+      // The bridge publishes the transcript event over /ws for every handled
+      // turn; pushing it here too showed each line twice.
       this.emit({ type: 'orb', state: 'speaking' });
       return result;
     } catch (error) {

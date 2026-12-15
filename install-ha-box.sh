@@ -16,9 +16,12 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-say()  { printf '\033[36m[kira]\033[0m %s\n' "$*"; }
+say() { printf '\033[36m[kira]\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m[kira]\033[0m %s\n' "$*" >&2; }
-die()  { printf '\033[31m[kira]\033[0m %s\n' "$*" >&2; exit 1; }
+die() {
+  printf '\033[31m[kira]\033[0m %s\n' "$*" >&2
+  exit 1
+}
 
 [ -f .env ] || die ".env is missing. Run install-ai-box.sh first (it creates it), or copy .env.example."
 
@@ -30,8 +33,10 @@ die()  { printf '\033[31m[kira]\033[0m %s\n' "$*" >&2; exit 1; }
 HA_HOST="$(env_val HA_HOST)"
 HASS_TOKEN="$(env_val HASS_TOKEN)"
 KIRA_TOKEN="$(env_val KIRA_TOKEN)"
-KIRA_HOST="$(env_val KIRA_HOST)"; KIRA_HOST="${KIRA_HOST:-<ai-box>}"
-PIPER_VOICE="$(env_val PIPER_VOICE)"; PIPER_VOICE="${PIPER_VOICE:-en_US-lessac-medium}"
+KIRA_HOST="$(env_val KIRA_HOST)"
+KIRA_HOST="${KIRA_HOST:-<ai-box>}"
+PIPER_VOICE="$(env_val PIPER_VOICE)"
+PIPER_VOICE="${PIPER_VOICE:-en_US-lessac-medium}"
 
 if [ -z "$HA_HOST" ]; then
   die "HA_HOST is not set in .env"
@@ -83,7 +88,7 @@ if [ -n "$KIRA_TOKEN" ]; then
     "${secrets_template%%replace-with-KIRA_TOKEN*}" \
     "$yaml_token" \
     "${secrets_template#*replace-with-KIRA_TOKEN}" \
-    > "$STAGE/secrets.yaml"
+    >"$STAGE/secrets.yaml"
   chmod 600 "$STAGE/secrets.yaml"
   SECRETS_HINT="${STAGE}/secrets.yaml              -> /config/secrets.yaml   (never commit this)"
   say "wrote ${STAGE}/secrets.yaml from KIRA_TOKEN in .env (token redacted in this output)"

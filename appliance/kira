@@ -131,7 +131,7 @@ prepare() {
   } >"$STATE/hermes/.env"
   chmod 0600 "$STATE/hermes/.env"
 
-  # envsubst reads these from the environment, so only the four template values
+  # envsubst reads these from the environment, so only the three template values
   # are exported rather than the whole .env.
   local profile tmpl
   for profile in hermes hermes-research; do
@@ -140,9 +140,8 @@ prepare() {
     # shellcheck disable=SC2016 # envsubst wants the ${VAR} names, not their values
     OLLAMA_BASE_URL="$(env_val OLLAMA_BASE_URL)" \
     KIRA_BRAIN_MODEL="$(env_val KIRA_BRAIN_MODEL)" \
-    KIRA_VISION_MODEL="$(env_val KIRA_VISION_MODEL)" \
     HA_HOST="$ha_host" \
-      envsubst '${OLLAMA_BASE_URL} ${KIRA_BRAIN_MODEL} ${KIRA_VISION_MODEL} ${HA_HOST}' \
+      envsubst '${OLLAMA_BASE_URL} ${KIRA_BRAIN_MODEL} ${HA_HOST}' \
       <"$tmpl" >"$STATE/$profile/config.yaml"
     chmod 0600 "$STATE/$profile/config.yaml"
   done
@@ -183,7 +182,11 @@ prepare() {
     warn "HA_HOST is still the example value; edit $CONF/.env, then: systemctl restart kira-prepare kira"
   fi
 
-  log "prepared — HASS_TOKEN still has to be added to $CONF/.env"
+  if [ -z "$(env_val HASS_TOKEN)" ]; then
+    log "prepared — HASS_TOKEN still has to be added to $CONF/.env"
+  else
+    log "prepared"
+  fi
 }
 
 models() {
@@ -198,6 +201,19 @@ models() {
   ollama_port="${ollama_port:-11434}"
 
   "${compose[@]}" up -d ollama
+
+  # A fresh container answers on the port before Ollama has loaded its API;
+  # pulls and the Modelfile create would fail with "connection refused".
+  log "waiting for ollama on port ${ollama_port}"
+  local ready=0
+  for _ in $(seq 1 30); do
+    if curl -fsS "http://127.0.0.1:${ollama_port}/api/tags" >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+  [ "$ready" = 1 ] || die "ollama did not answer on port ${ollama_port} after 30 s"
 
   log "pulling ${brain%%:*}"
   "${compose[@]}" exec -T ollama ollama pull "${brain%%:*}"

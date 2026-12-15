@@ -352,21 +352,27 @@ async function start(): Promise<void> {
   });
 
   const powerButton = document.getElementById('power-toggle') as HTMLButtonElement | null;
-  powerButton?.addEventListener('click', () => {
-    const next = document.documentElement.dataset.power !== 'low';
+  const setLowPower = (next: boolean) => {
     document.documentElement.dataset.power = next ? 'low' : 'high';
-    powerButton.setAttribute('aria-pressed', String(next));
-    powerButton.textContent = next ? 'Low power · on' : 'Low power';
+    powerButton?.setAttribute('aria-pressed', String(next));
+    if (powerButton) powerButton.textContent = next ? 'Low power · on' : 'Low power';
     orb?.setLowPower(next);
     try {
       localStorage.setItem('kira.lowPower', next ? '1' : '0');
     } catch {
       /* ignore */
     }
+  };
+  powerButton?.addEventListener('click', () => {
+    setLowPower(document.documentElement.dataset.power !== 'low');
   });
 
+  // Restore the tablet's own choice in both directions. Clicking the button
+  // here would toggle a panel that already booted low back to high.
   try {
-    if (localStorage.getItem('kira.lowPower') === '1') powerButton?.click();
+    const stored = localStorage.getItem('kira.lowPower');
+    if (stored === '1') setLowPower(true);
+    else if (stored === '0') setLowPower(false);
   } catch {
     /* ignore */
   }

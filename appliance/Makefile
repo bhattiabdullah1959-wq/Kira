@@ -36,7 +36,7 @@ SHELL_FILES    := kira $(sort $(wildcard *.sh) $(wildcard test/*.sh) $(wildcard 
 # The host-side scripts get the same gate. They are not in the image — the
 # appliance carries its own copy of env.sh — but they are the same kind of shell,
 # and two of the bugs this lint pass exists for were in this tree.
-HOST_SHELL     := $(sort $(wildcard $(ROOT)/scripts/*.sh) $(wildcard $(ROOT)/scripts/*/*.sh))
+HOST_SHELL     := $(sort $(wildcard $(ROOT)/scripts/*.sh) $(wildcard $(ROOT)/scripts/*/*.sh) $(wildcard $(ROOT)/install-*.sh))
 OVMF           ?= /usr/share/OVMF/OVMF_CODE.fd
 # `make check STRICT=1` treats a missing tool as a failure instead of a skip.
 STRICT         ?= 0
