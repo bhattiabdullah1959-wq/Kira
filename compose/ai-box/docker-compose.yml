@@ -78,6 +78,10 @@ services:
     environment:
       HERMES_UID: "${PUID:-1000}"
       HERMES_GID: "${PGID:-1000}"
+      # KIRA's gate owns the web and social path and logs every source. Hermes'
+      # own web/browser tools would fetch around that gate, so they are off.
+      HERMES_WEB_ENABLED: "false"
+      HERMES_BROWSER_ENABLED: "false"
       # The API server is how the KIRA bridge talks to the agent. Loopback-only
       # by default, so it must be opened to the compose network explicitly.
       API_SERVER_ENABLED: "true"
@@ -168,8 +172,8 @@ services:
 
   # ------------------------------------------------------- research (optional)
   # The second, deliberately powerless Hermes: web and social tools only. It has
-  # no Home Assistant plugin, no household memory and no camera access, so a
-  # poisoned web page cannot reach a lock.
+  # no Home Assistant plugin, no household memory, no house tokens and no camera
+  # access, so a poisoned web page cannot reach a lock.
   hermes-research:
     <<: *restart
     image: ${HERMES_IMAGE:-nousresearch/hermes-agent:v0.23.4}
@@ -178,8 +182,8 @@ services:
     depends_on:
       ollama:
         condition: service_healthy
-    env_file:
-      - ../../.env
+    # No env_file here on purpose: mounting .env would hand this profile
+    # KIRA_TOKEN and HASS_TOKEN. Only the API server values below are passed.
     environment:
       HERMES_UID: "${PUID:-1000}"
       HERMES_GID: "${PGID:-1000}"
@@ -196,7 +200,8 @@ services:
       HERMES_BROWSER_ENABLED: "false"
     volumes:
       - ../../config/hermes-research:/opt/data
-      - ../../config/hermes/skills:/opt/data/skills:ro
+      - ../../config/hermes/skills/kira-web:/opt/data/skills/kira-web:ro
+      - ../../config/hermes/skills/kira-social-youtube:/opt/data/skills/kira-social-youtube:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -232,8 +237,7 @@ services:
       - --incognito
       - about:blank
     shm_size: "512mb"
-    ports:
-      - "${CHROMIUM_PORT:-9222}:9222"
+    # No published port: only the bridge on this compose network uses CDP.
 
   # ------------------------------------------------------------------ cameras
   frigate:

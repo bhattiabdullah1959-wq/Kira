@@ -22,7 +22,7 @@ metadata:
    timeout, the fallback and the play log:
 
    ```
-   POST http://kira-bridge:8080/api/music/play
+   POST http://kira-bridge:8787/api/music/play
    Authorization: Bearer $KIRA_TOKEN
    Content-Type: application/json
 

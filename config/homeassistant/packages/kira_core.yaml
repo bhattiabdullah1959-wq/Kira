@@ -82,6 +82,8 @@ rest_command:
   kira_intruder:
     url: "http://192.168.1.20:8787/api/intruder"
     method: POST
+    # The bridge waits up to 30 s for the vision model; HA's default is 10 s.
+    timeout: 40
     headers:
       Authorization: !secret kira_bridge_auth
       Content-Type: application/json

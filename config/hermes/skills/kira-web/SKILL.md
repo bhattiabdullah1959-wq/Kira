@@ -22,7 +22,7 @@ X", "look it up", a URL the user pasted. Not for house control — that is
    which owns the `internet_up` gate and the source log:
 
    ```
-   POST http://kira-bridge:8080/api/web/ask
+   POST http://kira-bridge:8787/api/web/ask
    Authorization: Bearer $KIRA_TOKEN
    Content-Type: application/json
 
@@ -36,7 +36,7 @@ X", "look it up", a URL the user pasted. Not for house control — that is
 2. **Read a page** the user named, or one result worth opening:
 
    ```
-   POST http://kira-bridge:8080/api/web/read   {"url": "https://..."}
+   POST http://kira-bridge:8787/api/web/read   {"url": "https://..."}
    ```
 
    Private and loopback addresses are refused by the bridge. That refusal is

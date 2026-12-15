@@ -1532,6 +1532,29 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Full review, stage 1: installers, Hermes isolation, camera-alert timeout.**
+- `install-ai-box.sh` generates `SEARXNG_SECRET` when blank (compose refused to start
+  searxng without it), and the closing log hint passes `--env-file .env`.
+- The house `hermes` service now sets `HERMES_WEB_ENABLED=false` and
+  `HERMES_BROWSER_ENABLED=false`: the bridge's internet gate is the only web path.
+  `hermes-research` no longer mounts the whole `.env` (it was handed `KIRA_TOKEN` and
+  `HASS_TOKEN`) and mounts only the web and social skills.
+- Chromium's CDP port is no longer published on the host; only the bridge on the
+  compose network reaches it.
+- `rest_command.kira_intruder` gets `timeout: 40`, above the bridge's 30 s vision wait
+  (HA's default 10 s would abort a slow description).
+- Four Hermes skills called the bridge on port 8080 (SearXNG's port) instead of 8787.
+- `install-ha-box.sh` prints the real `PIPER_VOICE` and omits the `secrets.yaml` copy
+  line when the file was not written.
+- `.env.example` drops the unused `KIRA_WAKE_WORD` and `CHROMIUM_PORT`.
+
+Evidence: stub installer run: `generated SEARXNG_SECRET` (48 hex chars in `.env`), hint
+carries `--env-file .env`; ha-box run with `PIPER_VOICE=en_GB-alba-medium` and
+`KIRA_HOST=10.20.30.40` printed the custom voice, substituted the host into staged
+`kira_core.yaml`, and showed the secrets line with a token and the "not written" hint
+without one. `bash -n` and `shellcheck -S warning` clean on both installers; compose and
+HA YAML parse. Not verified: no real compose/HA/Hermes container here.
+
 **2026-12-15 — Cleanup pass over today's commits (no behaviour change).**
 - compose: the NVIDIA reservation was copied into both `ollama` and `bridge`; it is now
   one `x-gpu: &gpu` anchor merged with `<<: [*restart, *gpu]`.

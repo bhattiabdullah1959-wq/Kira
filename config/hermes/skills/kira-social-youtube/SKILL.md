@@ -21,7 +21,7 @@ the only social skill enabled by default, and only as a *read*.
    log. Call it, do not call YouTube yourself:
 
    ```
-   POST http://kira-bridge:8080/api/social/request
+   POST http://kira-bridge:8787/api/social/request
    Authorization: Bearer $KIRA_TOKEN
    {"service": "youtube", "kind": "read", "payload": "search terms"}
    ```

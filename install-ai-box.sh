@@ -132,6 +132,11 @@ if [ -z "$(env_val KIRA_HERMES_KEY)" ]; then
   set_env KIRA_HERMES_KEY "$(rand)"
   say "generated KIRA_HERMES_KEY"
 fi
+# Compose refuses to start searxng without it (`SEARXNG_SECRET:?`).
+if [ -z "$(env_val SEARXNG_SECRET)" ]; then
+  set_env SEARXNG_SECRET "$(rand)"
+  say "generated SEARXNG_SECRET"
+fi
 
 # HA token: never echo it, never store it anywhere but .env.
 if [ -z "$(env_val HASS_TOKEN)" ]; then
@@ -231,9 +236,9 @@ say "pulling images (this is the slow part)"
 say "starting Ollama first"
 "${COMPOSE[@]}" up -d ollama
 
-say "waiting for Ollama on :${OLLAMA_PORT:-11434}"
+say "waiting for Ollama on :${OLLAMA_PORT}"
 for i in $(seq 1 60); do
-  if curl -fsS "http://127.0.0.1:${OLLAMA_PORT:-11434}/api/tags" >/dev/null 2>&1; then
+  if curl -fsS "http://127.0.0.1:${OLLAMA_PORT}/api/tags" >/dev/null 2>&1; then
     break
   fi
   sleep 2
@@ -256,7 +261,7 @@ say "keeping the brain warm"
 # only ca-certificates, libvulkan1 and libopenblas0 to ubuntu:24.04, so
 # `compose exec ollama curl` failed with "executable file not found" and the
 # `|| true` hid it.
-curl -fsS "http://127.0.0.1:${OLLAMA_PORT:-11434}/api/generate" \
+curl -fsS "http://127.0.0.1:${OLLAMA_PORT}/api/generate" \
   -H "Content-Type: application/json" \
   -d "{\"model\":\"${KIRA_BRAIN_MODEL}\",\"keep_alive\":\"24h\"}" >/dev/null || true
 
@@ -266,7 +271,7 @@ say "starting the rest"
 
 say "waiting for the KIRA bridge"
 for i in $(seq 1 30); do
-  curl -fsS "http://127.0.0.1:${BRIDGE_PORT:-8787}/healthz" >/dev/null 2>&1 && break
+  curl -fsS "http://127.0.0.1:${BRIDGE_PORT}/healthz" >/dev/null 2>&1 && break
   sleep 2
   [ "$i" -eq 30 ] && warn "bridge not healthy yet — docker logs kira-bridge"
 done
@@ -283,10 +288,10 @@ cat <<EOF
 
 KIRA is up on this box.
 
-  dashboard   http://${KIRA_HOST:-localhost}:${DASHBOARD_PORT:-8088}
-  bridge      http://${KIRA_HOST:-localhost}:${BRIDGE_PORT:-8787}/healthz
-  frigate     http://${KIRA_HOST:-localhost}:${FRIGATE_PORT:-5000}
-  ollama      http://${KIRA_HOST:-localhost}:${OLLAMA_PORT:-11434}
+  dashboard   http://${KIRA_HOST}:${DASHBOARD_PORT}
+  bridge      http://${KIRA_HOST}:${BRIDGE_PORT}/healthz
+  frigate     http://${KIRA_HOST}:${FRIGATE_PORT}
+  ollama      http://${KIRA_HOST}:${OLLAMA_PORT}
 
 Still manual, and it has to be (see README "Manual steps"):
   1. Home Assistant: add the Wyoming services, build the Assist pipeline.
@@ -295,5 +300,5 @@ Still manual, and it has to be (see README "Manual steps"):
   4. Flash the satellites (scripts/satellite/).
   5. Verify Ollama's context window: docker exec kira-ollama ollama ps.
 
-Logs: docker compose -f compose/ai-box/docker-compose.yml logs -f
+Logs: docker compose --env-file .env -f compose/ai-box/docker-compose.yml logs -f
 EOF

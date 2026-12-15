@@ -31,6 +31,7 @@ HA_HOST="$(env_val HA_HOST)"
 HASS_TOKEN="$(env_val HASS_TOKEN)"
 KIRA_TOKEN="$(env_val KIRA_TOKEN)"
 KIRA_HOST="$(env_val KIRA_HOST)"; KIRA_HOST="${KIRA_HOST:-<ai-box>}"
+PIPER_VOICE="$(env_val PIPER_VOICE)"; PIPER_VOICE="${PIPER_VOICE:-en_US-lessac-medium}"
 
 if [ -z "$HA_HOST" ]; then
   die "HA_HOST is not set in .env"
@@ -84,8 +85,10 @@ if [ -n "$KIRA_TOKEN" ]; then
     "${secrets_template#*replace-with-KIRA_TOKEN}" \
     > "$STAGE/secrets.yaml"
   chmod 600 "$STAGE/secrets.yaml"
+  SECRETS_HINT="${STAGE}/secrets.yaml              -> /config/secrets.yaml   (never commit this)"
   say "wrote ${STAGE}/secrets.yaml from KIRA_TOKEN in .env (token redacted in this output)"
 else
+  SECRETS_HINT="  (secrets.yaml was not written — see the warning above)"
   # Drop any copy left by an earlier run: a stale file carries the old token.
   rm -f "$STAGE/secrets.yaml"
   warn "KIRA_TOKEN is empty in .env, so ${STAGE}/secrets.yaml was not written."
@@ -102,7 +105,7 @@ Samba or SSH add-on, or the File editor add-on:
   ${STAGE}/intent_script.yaml        -> /config/intent_script.yaml
   ${STAGE}/packages/*.yaml           -> /config/packages/
   ${STAGE}/custom_sentences/en/*.yaml-> /config/custom_sentences/en/
-  ${STAGE}/secrets.yaml              -> /config/secrets.yaml   (never commit this)
+${SECRETS_HINT}
 
 Then, in Home Assistant:
 
@@ -127,7 +130,7 @@ Then, in Home Assistant:
 4. Settings -> Voice assistants -> Add assistant "KIRA":
      Conversation agent  the OpenAI entry you just added
      Speech-to-text      faster-whisper
-     Text-to-speech      piper (voice en_US-lessac-medium)
+     Text-to-speech      piper (voice ${PIPER_VOICE})
      Wake word           kira
    Set it as the preferred assistant for the satellites.
 

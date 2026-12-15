@@ -20,7 +20,7 @@ to buy", "did that arrive", "show me the links for it", "scan the drop folder".
 1. **Add a track** after a streamed play:
 
    ```
-   POST http://kira-bridge:8080/api/library/items
+   POST http://kira-bridge:8787/api/library/items
    Authorization: Bearer $KIRA_TOKEN
    {"title": "...", "artist": "...", "album": "...", "played_from": "youtube"}
    ```
