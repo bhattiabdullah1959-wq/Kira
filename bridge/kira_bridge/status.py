@@ -119,14 +119,19 @@ async def collect(
     models_task = ollama.loaded_models()
     hermes_task = hermes.healthy()
     ha_task = ha.api_ok()
+    ollama_up_task = ollama.up()
     wyoming_task = asyncio.gather(
         *[wyoming_describe(address) for address in settings.wyoming.values()]
     )
     satellite_task = _satellites(ha)
 
-    models, (hermes_ok, caps), ha_ok, wyoming_ok, satellites = await asyncio.gather(
-        models_task, hermes_task, ha_task, wyoming_task, satellite_task
+    models, (hermes_ok, caps), ha_ok, ollama_ok, wyoming_ok, satellites = await asyncio.gather(
+        models_task, hermes_task, ha_task, ollama_up_task, wyoming_task, satellite_task
     )
+    # Look services up by name, not by position: KIRA_WYOMING may list them in
+    # any order, and indexing put the panel's Whisper/Piper/Wake lights on the
+    # wrong services.
+    wyoming = {name.lower(): ok for name, ok in zip(settings.wyoming.keys(), wyoming_ok)}
 
     loaded = [
         {
@@ -145,10 +150,10 @@ async def collect(
     services = {
         "homeassistant": ha_ok,
         "hermes": hermes_ok,
-        "ollama": bool(loaded) or await _ollama_up(ollama),
-        "whisper": wyoming_ok[0] if len(wyoming_ok) > 0 else False,
-        "piper": wyoming_ok[1] if len(wyoming_ok) > 1 else False,
-        "openwakeword": wyoming_ok[2] if len(wyoming_ok) > 2 else False,
+        "ollama": ollama_ok,
+        "whisper": wyoming.get("whisper", False),
+        "piper": wyoming.get("piper", False),
+        "openwakeword": wyoming.get("openwakeword", False),
         "zigbee": await _zigbee(ha, settings),
         "frigate": await _http_up(settings.frigate_url + "/api/version"),
     }
@@ -207,6 +212,3 @@ async def _http_up(url: str) -> bool:
     except httpx.HTTPError:
         return False
 
-
-async def _ollama_up(ollama: Ollama) -> bool:
-    return bool(await ollama.loaded_models())

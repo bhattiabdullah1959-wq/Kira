@@ -24,7 +24,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -226,15 +226,44 @@ def _last_user_message(messages: list[dict[str, Any]]) -> str:
 
 
 def _allowed_snapshot(url: str) -> bool:
-    """Only our own Frigate and HA hosts may be fetched (no SSRF)."""
+    """Only our own Frigate and HA hosts may be fetched (no SSRF).
+
+    KIRA_HOST is allowed too: the shipped HA automation builds Frigate URLs
+    with this box's LAN address (`http://<KIRA_HOST>:5000/...`), while the
+    bridge itself reaches Frigate as `http://frigate:5000`.
+    """
     try:
         parsed = urlparse(url)
     except ValueError:
         return False
     if parsed.scheme not in {"http", "https"}:
         return False
-    allowed = {urlparse(kira.settings.frigate_url).hostname, urlparse(kira.settings.ha_url).hostname}
+    allowed = {
+        urlparse(kira.settings.frigate_url).hostname,
+        urlparse(kira.settings.ha_url).hostname,
+        kira.settings.kira_host or None,
+    }
     return parsed.hostname in {host for host in allowed if host}
+
+
+def _snapshot_urls(body: dict[str, Any]) -> list[str]:
+    """The image URLs an intruder request may try, in order.
+
+    A supplied URL is used only when its host is allowed. With an event id the
+    bridge then has Frigate's own event snapshot as a fallback, so an alert
+    still gets its picture when the URL names the box by its LAN address and
+    KIRA_HOST was not set.
+    """
+    url = str(body.get("snapshot_url") or "").strip()
+    event_id = str(body.get("event_id") or "").strip()
+    urls: list[str] = []
+    if url and _allowed_snapshot(url):
+        urls.append(url)
+    if event_id:
+        fallback = f"{kira.settings.frigate_url}/api/events/{quote(event_id, safe='')}/snapshot.jpg"
+        if fallback not in urls:
+            urls.append(fallback)
+    return urls
 
 
 def _decode_image(value: Any, field: str = "image") -> bytes:
@@ -267,22 +296,18 @@ def _decode_image(value: Any, field: str = "image") -> bytes:
 
 
 async def _fetch_snapshot(body: dict[str, Any]) -> bytes | None:
-    url = str(body.get("snapshot_url") or "").strip()
-    event_id = str(body.get("event_id") or "").strip()
-    if not url and event_id:
-        url = f"{kira.settings.frigate_url}/api/events/{event_id}/snapshot.jpg"
-    if not url or not _allowed_snapshot(url):
-        return None
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(url)
-            if resp.status_code != 200:
-                return None
-            if len(resp.content) > MAX_SNAPSHOT_BYTES:
-                return None
-            return resp.content
-    except httpx.HTTPError:
-        return None
+    for url in _snapshot_urls(body):
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(url)
+        except httpx.HTTPError:
+            continue
+        if resp.status_code != 200:
+            continue
+        if len(resp.content) > MAX_SNAPSHOT_BYTES:
+            continue
+        return resp.content
+    return None
 
 
 async def _youtube_read(action: dict[str, Any], secret: str | None) -> str:

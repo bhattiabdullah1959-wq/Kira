@@ -186,6 +186,14 @@ class Ollama:
         except (httpx.HTTPError, ValueError):
             return []
 
+    async def up(self) -> bool:
+        """The server answers, whether or not a model is loaded right now."""
+        try:
+            resp = await self._client.get("/api/version", timeout=4.0)
+            return resp.status_code == 200
+        except httpx.HTTPError:
+            return False
+
     async def describe(self, image_bytes: bytes, camera: str) -> str:
         """Ask the vision model for a spoken-style description of the frame."""
         prompt = (

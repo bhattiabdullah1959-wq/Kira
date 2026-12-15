@@ -207,6 +207,9 @@ class Store:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
+        # Per-connection in SQLite. SCHEMA's PRAGMA only covered the one
+        # connection that created the tables, so runtime deletes never cascaded.
+        conn.execute("PRAGMA foreign_keys = ON")
         return conn
 
     # ------------------------------------------------------------------ runs

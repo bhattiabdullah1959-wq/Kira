@@ -9,6 +9,7 @@ os.environ["HA_URL"] = "http://ha.invalid"
 os.environ["HERMES_URL"] = "http://hermes.invalid"
 os.environ["OLLAMA_URL"] = "http://ollama.invalid"
 os.environ["FRIGATE_URL"] = "http://frigate.invalid"
+os.environ["KIRA_HOST"] = "192.168.1.20"
 os.environ["KIRA_HERMES_KEY"] = "test-hermes-key"
 os.environ["KIRA_WYOMING"] = "{}"
 

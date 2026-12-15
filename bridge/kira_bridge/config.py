@@ -42,6 +42,9 @@ class Settings:
     # Home Assistant
     ha_url: str = field(default_factory=lambda: _env("HA_URL", "http://homeassistant:8123").rstrip("/"))
     ha_token: str = field(default_factory=lambda: _env("HASS_TOKEN"))
+    # This AI box's LAN address. Home Assistant builds image URLs with it
+    # (http://<KIRA_HOST>:5000/...), so the bridge allows it for snapshots.
+    kira_host: str = field(default_factory=lambda: _env("KIRA_HOST"))
     ha_language: str = field(default_factory=lambda: _env("KIRA_LANGUAGE", "en"))
     ha_agent_id: str = field(default_factory=lambda: _env("KIRA_HA_AGENT", "conversation.home_assistant"))
 

@@ -1532,6 +1532,33 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-15 — Bridge review fixes: camera snapshots, service names, idle Ollama, foreign keys.**
+A fresh-eyes read of the bridge found four defects, all fixed here.
+
+1. **Camera pictures never reached the vision model on the shipped path.** The HA
+automation sends `snapshot_url: http://192.168.1.20:5000/api/events/<id>/snapshot.jpg`
+(`KIRA_HOST`), while `_allowed_snapshot` allowed only the hosts of `FRIGATE_URL`
+(`frigate`) and `HA_URL`. The URL was refused, no picture was fetched, and every alert
+said "I couldn't get a clear look". `Settings.kira_host` (`KIRA_HOST`) is now an
+allowed host, and `_fetch_snapshot` tries the supplied URL when allowed, then
+Frigate's own `/api/events/<event_id>/snapshot.jpg` (event id URL-quoted) as a
+fallback. A foreign host is still refused and never contacted.
+2. **Status service lights were shifted.** `status.py` read the Wyoming results by
+position (0 whisper, 1 piper, 2 openwakeword) but `settings.wyoming` is ordered
+openWakeWord, Whisper, Piper. Results are now matched by service name, case-insensitively.
+3. **An idle Ollama showed down.** `services.ollama` was true only when `/api/ps`
+listed a loaded model. `Ollama.up()` now asks `/api/version`, so a healthy server
+with nothing loaded reads online; the loaded-model list stays separate.
+4. **Foreign keys were off at runtime.** `PRAGMA foreign_keys = ON` ran only on the
+one connection that created the tables. Every connection sets it now, so the
+schema's `ON DELETE CASCADE` / `SET NULL` actually apply.
+
+Evidence: bridge suite **104 passed** (4 new cases: allowed hosts and foreign-host
+refusal, event-id fallback fetch, Wyoming-by-name and idle-Ollama status, per-connection
+`foreign_keys`). `wyoming_describe` was also run against a real `wyoming-piper 2.5.4`
+on `127.0.0.1:10200` (`True`) with a closed port as control (`False`). Not verified:
+no real Home Assistant, Frigate or Ollama here.
+
 **2026-12-15 — The installer warms the brain with host curl, not a curl the Ollama image does not have.**
 `install-ai-box.sh` ended with `docker compose exec -T ollama curl ... /api/generate` behind
 `|| true`. Ollama's image adds only ca-certificates, libvulkan1 and libopenblas0 to

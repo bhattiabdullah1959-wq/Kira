@@ -202,3 +202,95 @@ def test_clear_transcript_endpoint_deletes_the_sqlite_rows():
         assert resp.status_code == 200
         assert resp.json()["cleared"] >= 1
         assert kira.store.recent_transcript(5) == []
+
+
+def test_snapshot_hosts_allow_the_box_and_reject_a_foreign_host():
+    from kira_bridge.app import _allowed_snapshot
+
+    # The HA automation builds Frigate URLs with KIRA_HOST, not the compose name.
+    assert _allowed_snapshot("http://192.168.1.20:5000/api/events/evt-1/snapshot.jpg")
+    assert _allowed_snapshot("http://frigate.invalid/api/events/evt-1/snapshot.jpg")
+    assert not _allowed_snapshot("http://foreign.invalid/snap.jpg")
+    assert not _allowed_snapshot("file:///etc/passwd")
+
+
+def test_intruder_snapshot_falls_back_to_frigate_by_event_id(monkeypatch):
+    import httpx
+
+    from kira_bridge import app as app_module
+
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return httpx.Response(200, content=b"\xff\xd8\xff\xe0" + b"\x00" * 16)
+
+    real_async_client = httpx.AsyncClient
+
+    def fake_client(*args, **kwargs):
+        kwargs.pop("timeout", None)
+        return real_async_client(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(app_module.httpx, "AsyncClient", fake_client)
+    body = {
+        "snapshot_url": "http://foreign.invalid/api/events/evt-1/snapshot.jpg",
+        "event_id": "evt-1",
+    }
+    assert app_module._snapshot_urls(body) == [
+        "http://frigate.invalid/api/events/evt-1/snapshot.jpg"
+    ]
+    data = asyncio.run(app_module._fetch_snapshot(body))
+    assert data is not None and data.startswith(b"\xff\xd8\xff")
+    assert seen == ["http://frigate.invalid/api/events/evt-1/snapshot.jpg"]
+
+
+def test_status_maps_wyoming_services_by_name_and_counts_idle_ollama(monkeypatch):
+    import dataclasses
+
+    import kira_bridge.status as status_module
+
+    class FakeHA:
+        async def api_ok(self):
+            return True
+
+        async def states(self, domain):
+            return []
+
+    class FakeHermes:
+        async def healthy(self):
+            return True, {"model": "hermes-agent"}
+
+    class FakeOllama:
+        async def loaded_models(self):
+            return []  # healthy but idle: no model loaded right now
+
+        async def up(self):
+            return True
+
+    async def fake_describe(address):
+        return address == "wake:10400"
+
+    async def fake_http(url):
+        return False
+
+    monkeypatch.setattr(status_module, "wyoming_describe", fake_describe)
+    monkeypatch.setattr(status_module, "_http_up", fake_http)
+    settings = dataclasses.replace(
+        kira.settings,
+        wyoming={"openWakeWord": "wake:10400", "Whisper": "whisper:10300", "Piper": "piper:10200"},
+    )
+    result = asyncio.run(
+        status_module.collect(settings, FakeHA(), FakeHermes(), FakeOllama(), kira.store)
+    )
+    assert result["services"]["openwakeword"] is True
+    assert result["services"]["whisper"] is False
+    assert result["services"]["piper"] is False
+    assert result["services"]["ollama"] is True
+
+
+def test_store_connections_enforce_foreign_keys():
+    conn = kira.store._connect()
+    try:
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    finally:
+        conn.close()
