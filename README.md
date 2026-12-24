@@ -5,15 +5,18 @@ A whole-house voice assistant that runs in your own house.
 You say **"KIRA"**. A Raspberry Pi in the room hears it, the house's own machine
 transcribes it, Home Assistant does the simple things instantly, and a local
 Hermes Agent model handles anything that needs a thought. It answers out loud
-through Piper. Nothing leaves the LAN except the connectivity probe the optional
-web gate runs (two public HTTPS URLs every 30 s; see `KIRA_NET_PROBES` below):
+through Piper. Nothing leaves the LAN by default except the connectivity probe
+the optional web gate runs (two public HTTPS URLs every 30 s; see
+`KIRA_NET_PROBES` below). An optional tunnel for the iPhone app is the one
+exception, and it is off unless you start it ([`docs/phone.md`](docs/phone.md)):
 no account, no subscription, no ads, no telemetry, no API keys, MIT licensed.
 
 KIRA rebuilds the day-to-day jobs people actually use a smart speaker for —
 lights, scenes, timers, alarms, reminders, lists, weather, questions,
 conversation, routines, announcements, multi-room speech, camera intruder
 alerts, media and Jellyfin control — plus a wall panel ("KIRA CORE") that a
-screen-based assistant does not have.
+screen-based assistant does not have, and an optional iPhone app that works
+from outside the house (voice or text).
 
 It is not a copy of any product's app, cloud or assets. See
 [`replica/recon.md`](replica/recon.md) for what was studied (public feature
@@ -85,6 +88,7 @@ Hermes. That means a dead model never breaks the lights.
 | Zigbee | Sonoff Zigbee 3.0 USB dongle (ZBDongle-P/E) | ZHA (default) or Zigbee2MQTT |
 | Cameras | any RTSP cameras | Frigate detect + record, snapshots for the vision model |
 | Wall panel | any tablet or monitor (Chromebook, iPad, Pi + screen) | KIRA CORE in a browser, fullscreen |
+| Phone (optional) | iPhone on iOS 16+ | the KIRA app, sideloaded; voice and text over the optional tunnel ([`docs/phone.md`](docs/phone.md)) |
 | Optional | laptop with an NVIDIA eGPU | the brain, when you move it (see gaming mode) |
 
 Twelve gigabytes of VRAM and 32 GB of system RAM are the working budget. The
@@ -104,6 +108,7 @@ config/frigate/       cameras, person detection, snapshots
 config/ollama/        Modelfile that raises the context window
 bridge/               the router between Assist and Hermes (FastAPI + SQLite)
 kira-core/            the KIRA CORE wall dashboard (Vite + TS + Three.js + Tailwind)
+ios/                  the KIRA iPhone app (SwiftUI, XcodeGen) and its build workflow
 scripts/              gaming mode, health check, satellite installers, contrast check
 docs/                 setup detail for HA, Ollama, satellites, the HA box, wake word
 replica/              the recon/architecture/test/parity/brand record for this build
@@ -203,6 +208,18 @@ the satellite nearest that camera says something like:
 
 That description also appears in red on KIRA CORE.
 
+### 7. The iPhone app (optional, works outside the house)
+
+A sideloadable SwiftUI app lets you — and friends you invite — ask KIRA by voice
+or text from anywhere. Your AI box gets one optional Cloudflare Tunnel
+(`compose/ai-box/docker-compose.tunnel.yml`), which publishes only the bridge.
+You create tokens in `.env`: a `guest` token can ask questions and search the
+web but cannot touch lights, cameras or settings; an `owner` token can control
+the house through the phone API.
+
+**→ [`docs/phone.md`](docs/phone.md)** — tunnel, tokens, invite links, building
+an unsigned IPA on GitHub Actions, and sideloading it with Sideloadly/AltStore.
+
 ## Manual steps you cannot skip
 
 These need a human, a browser, or a physical device. Everything else is scripted.
@@ -272,8 +289,14 @@ docker exec kira-ollama ollama ps  # model loaded, context, GPU/CPU split
   sent to that same local model, and dropped. It is not written to disk, not put
   in the transcript, and not in a log line.
 - The dashboard is a LAN appliance. It holds a Home Assistant token in
-  `config.json` inside its container. Do not publish port 8088 or 8787 to the
-  internet.
+  `config.json` inside its container. Do not publish port 8088 to the internet.
+- The bridge port 8787 stays LAN-only unless you start the optional phone-app
+  tunnel (`docs/phone.md`). That tunnel publishes only `bridge:8787`, every route
+  needs a bearer token, and phone tokens are limited to `/api/phone/*`. Guests
+  use the research profile and the gated web search only — never Home Assistant,
+  the house Hermes profile, cameras or the household transcript. With the tunnel
+  on, phone questions and audio pass through Cloudflare (TLS to its edge, not
+  end-to-end); leave it off to keep everything on the LAN.
 - `Clear` on the transcript deletes the rolling rows from
   `/data/kira.sqlite3`, not only from the screen.
 - The satellite Mute control is the room's do-not-disturb boolean: it silences
@@ -304,10 +327,11 @@ docker exec kira-ollama ollama ps  # model loaded, context, GPU/CPU split
 
 ## What is verified, and what is not
 
-Built and tested here: the bridge's routing, auth and degradation paths (122
-Python tests), the panel's TypeScript build, and its rendered layout, console
-cleanliness and accessibility in a headless browser at desktop and phone widths.
-The theme passes WCAG AA on every text pair. The default Piper voice was
+Built and tested here: the bridge's routing, auth and degradation paths (140
+Python tests, including the phone token roles and the voice path against a local
+Wyoming protocol server), the panel's TypeScript build, and its rendered layout,
+console cleanliness and accessibility in a headless browser at desktop and phone
+widths. The theme passes WCAG AA on every text pair. The default Piper voice was
 synthesised through a real `wyoming-piper 2.5.4` server over the Wyoming protocol.
 
 Not verified here, because it needs the physical devices: the wake word on real

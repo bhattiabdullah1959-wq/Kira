@@ -42,7 +42,7 @@ and the only one of the two that answers with no internet and no account.
 | Accounts and keys | None. No API keys exist to obtain | NVIDIA developer key (free tier), optional OpenRouter key; OmniRoute login-free locally |
 | Data leaving the house | NTP, the bridge's 30 s connectivity probe (two public HTTPS URLs, `KIRA_NET_PROBES`), and whatever your own HA integrations do | The text of each question sent to a cloud model, unless you pick Ollama only |
 | Licence | MIT | Apache-2.0 (a derivative of Stanford's OpenJarvis) |
-| Age and size | 20+ stages, 122 bridge tests, 54 stub runs, 13/13 mutants | Repo created 2026-11-28, 2 commits at the time of writing |
+| Age and size | 21+ stages, 140 bridge tests, 54 stub runs, 13/13 mutants | Repo created 2026-11-28, 2 commits at the time of writing |
 | Known status | Image never built, no hardware run yet (see `PROGRESS.md`) | Not installed or tested by me |
 
 ## What the reel says, checked

@@ -5,7 +5,7 @@ Compose stack for a normal Linux box (`compose/ai-box`), and a Fedora bootc
 appliance image for a dedicated box (`appliance/`). Nothing talks to a cloud
 service: no accounts, no API keys, no telemetry.
 
-Last updated: 2026-12-15.
+Last updated: 2026-12-24.
 
 ## How this file is used
 
@@ -22,9 +22,10 @@ else is listed under "Not verified" and never described as working.
 | Voice stack | Whisper (STT), Piper (TTS), openWakeWord, routed through the bridge | compose file; not run against hardware |
 | Brain | Ollama + Hermes with 64k context, `config/ollama/Modelfile` | model create path in installer/`kira models`; not run |
 | Brain config | `install-ai-box.sh` renders `config/hermes/config.yaml` on every run through `scripts/render-hermes-config.sh`, so an edited `OLLAMA_BASE_URL`/`HA_HOST` is not left stale | stage-4 run (two installer runs per tree), below |
-| Home Assistant | bridge conversation/service calls, announcements, camera→satellite alert map | bridge suite: 122 passed, re-run fresh 2026-12-15 (full review) |
+| Home Assistant | bridge conversation/service calls, announcements, camera→satellite alert map | bridge suite: 140 passed, re-run fresh 2026-12-24 (phone app) |
 | HA staging | `install-ha-box.sh` writes `secrets.yaml` from `KIRA_TOKEN`, skips it (removing any stale copy) when that token is empty, and writes the token verbatim whatever it contains | stage-2 run (4 cases) and stage-3 escaping run, below |
 | Panel | `kira-core` status/chat UI | `npm run build` passes, re-run fresh 2026-11-27 (stage 8); not run against a live bridge |
+| Phone app | bridge `/api/phone/*` with `guest`/`owner` tokens and Wyoming voice (whisper + piper); SwiftUI app in `ios/`; optional Cloudflare Tunnel compose file; `docs/phone.md` | bridge suite: 140 passed (18 phone tests, fake local Wyoming server, ffmpeg decode); **app not compiled or sideloaded; see below** |
 | Gaming mode | pause the brain, free the GPU, move the brain to another host | script logic exercised with stubs |
 | `.env` parsing | one parser per tree, never sourced: `scripts/env.sh` (repo) and `appliance/env.sh` (image, at `/usr/local/lib/kira/env.sh`) | `make -C appliance check` green; consumers run against a `.env` with quoted values |
 | Version pins | every container on an exact release tag, plus a kernel-exact akmods tag and a digest tag for BIB | 14 manifest lookups, all HTTP 200; a bogus tag returns 404, so the check discriminates |
@@ -1532,6 +1533,48 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-24 — Phone app: remote KIRA for the owner and a few friends.**
+- **Bridge phone API.** `GET /api/phone/me`, `POST /api/phone/chat`,
+  `POST /api/phone/voice` accept a named token from `KIRA_PHONE_TOKENS`
+  (`name:role:token`, tokens ≥ 16 chars, constant-time compare) or
+  `KIRA_TOKEN`. Phone tokens reach `/api/phone/*` only; any other
+  `/api/` or `/v1/` route with a phone token is refused with 403. A sliding
+  one-minute window (`KIRA_PHONE_RATE_PER_MIN`, default 12) returns 429 per
+  token. Guest turns go to the gated web search (live questions) or the
+  research Hermes profile (plain questions) — the house router is never
+  called, so guests cannot touch Home Assistant, cameras or the household
+  transcript. Owner phone tokens use the house router and are recorded like a
+  typed panel command.
+- **Voice in, voice out.** `voice.py` is a Wyoming client for the existing
+  `whisper:10300` and `piper:10200` services (pinned `wyoming==1.12.0` in the
+  hashed lock). WAV 16 kHz mono takes a pure-Python fast path; other formats
+  go through the bridge image's ffmpeg. Recordings are capped at 10 MB and
+  60 s. STT failure is 502; TTS failure returns the text with `audio: null`.
+- **Remote access without a house-network hop.** Optional
+  `compose/ai-box/docker-compose.tunnel.yml` adds
+  `cloudflare/cloudflared:2026.12.2` and publishes only the bridge. New
+  `.env.example` keys: `KIRA_PHONE_TOKENS`, `KIRA_PHONE_RATE_PER_MIN`,
+  `KIRA_TUNNEL_TOKEN`.
+- **iOS app.** `ios/` holds a SwiftUI app (iOS 16+, no third-party packages):
+  connect screen, chat, 16 kHz mono WAV recording, WAV reply playback, Keychain
+  token storage, automatic reconnect on launch/foreground/network change, and
+  `kira://connect?url=…&token=…&name=…` invite links. `ios/project.yml` is the
+  XcodeGen project; `.github/workflows/ios.yml` builds an unsigned IPA on a
+  macOS runner for Sideloadly/AltStore signing. Docs: `docs/phone.md`.
+
+Evidence: bridge suite **140 passed** (18 new cases in
+`bridge/tests/test_phone.py`: token parsing and scoping, guest vs owner routing,
+rate limit, Wyoming transcribe and synthesize round trips against a real local
+TCP server, WAV decode fast path, ffmpeg resample, `/api/phone/voice` end to end
+with fake whisper/piper servers, STT failure 502); `wyoming==1.12.0` was the
+only package added by `pip-compile` (both locks re-generated, hashes kept); all
+new YAML (`docker-compose.tunnel.yml`, `ios/project.yml`, the workflow) parses.
+Not verified: the Swift app was never compiled (no macOS/Xcode/Swift here), the
+workflow never ran, nothing was sideloaded, the tunnel was never started against
+real Cloudflare, and the phone voice path never talked to the real whisper or
+piper containers — only to local fake Wyoming servers and this container's
+ffmpeg, not the bridge image's.
+
 **2026-12-15 — Full review, stage 7: features the house needs.**
 - **Timers now ring.** Home Assistant's `timer.*` helper only changes state when
   it finishes, so every KIRA timer (the quick sentence and the timers the
@@ -2010,6 +2053,9 @@ are hard to undo, and on-demand vision ("KIRA, what is this?").
 6. **Run a refresh end to end on the box**: after the first `bootc upgrade`, `kira update`,
    confirm the bridge and panel image IDs move and `kira-acceptance` passes. So far it has only
    run against a stub `docker`. The first routine apt bump is due 2026-12-27 either way.
+7. **Build and sideload the iPhone app**: run the `iOS unsigned build` workflow on GitHub, sign
+   the IPA in Sideloadly, then start the tunnel and test `/api/phone/voice` against the real
+   whisper/piper containers. See `docs/phone.md`.
 
 ## Broken / not verified
 
@@ -2059,7 +2105,15 @@ are hard to undo, and on-demand vision ("KIRA, what is this?").
   from the release's sources, and that compose then recreates both containers. Until a box
   runs it, an upgrade followed by nothing keeps the previous bridge running — which is at
   least the safe direction, and is why the command reports the IDs it saw.
-- `docker compose config` has not been run (no Docker here). Both compose files were
+- **The phone app has never been compiled, run or sideloaded.** No macOS, Xcode or Swift
+  compiler exists in this dev container, so `ios/`, `.github/workflows/ios.yml` and the
+  XcodeGen `project.yml` are written but unbuilt. The phone endpoints were tested against local
+  fake Wyoming servers; the real `wyoming-whisper:3.9.1` and `wyoming-piper:2.5.4` containers
+  were not reachable, and the ffmpeg fallback ran with this container's ffmpeg rather than the
+  bridge image's. The Cloudflare tunnel was not started (no Docker, no Cloudflare account or
+  domain here), so `cloudflare/cloudflared:2026.12.2` is a registry tag only, like the other
+  unpulled images.
+- `docker compose config` has not been run (no Docker here). All three compose files were
   parsed as YAML instead, and their image lists printed.
 - Ollama models are pinned by tag only, not digest — see "Open questions".
 - No hardware has been touched: HA, Frigate, Jellyfin, GPU, 4 TB disk.
@@ -2246,6 +2300,15 @@ kira-acceptance     # want: PASS bridge image was built from the sources this re
 
 ## Decisions
 
+- **2026-12-24 — phone access is a scoped API behind an optional tunnel, never the house API.**
+  Friends get `guest` phone tokens: the phone routes are the only place such a token is
+  accepted, and a guest answer uses the gated web search and the research Hermes profile (no
+  Home Assistant plugin, no house token) instead of the house router. That keeps the tunnel
+  useful without handing guests lights, cameras, settings or the household transcript. Only
+  the bridge is published (not the panel, HA or Frigate), the tunnel compose file is opt-in,
+  and the owner keeps a separate revocable phone token rather than putting `KIRA_TOKEN` on a
+  phone. Rejected: exposing the panel or bridge with one shared token, and a Tailscale subnet
+  router, which would put friends on the house LAN.
 - **2026-12-11 — take no dependency from Open Ultron; take three patterns.** Ultron's
   speed on a PC comes from free NVIDIA and OpenRouter tiers behind a local router, and
   its PC control from a Windows desktop app. Both break standing choices (no accounts or

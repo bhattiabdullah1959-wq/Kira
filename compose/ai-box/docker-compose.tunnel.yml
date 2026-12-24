@@ -1,0 +1,32 @@
+# KIRA — optional remote access for the iPhone app.
+#
+# Adds a Cloudflare Tunnel container so the bridge has a public HTTPS address.
+# Friends do not need to be on the house network; the phone app talks to this
+# one hostname. Only the bridge (port 8787) is tunnelled — never kira-core,
+# Home Assistant or Frigate.
+#
+#   docker compose --env-file .env \
+#     -f compose/ai-box/docker-compose.yml \
+#     -f compose/ai-box/docker-compose.tunnel.yml up -d
+#
+# Set KIRA_TUNNEL_TOKEN in .env first (Zero Trust dashboard -> Networks ->
+# Tunnels -> create a cloudflared tunnel -> token). The tunnel's public
+# hostname must point at http://bridge:8787. See docs/phone.md.
+#
+# Security: the bridge refuses every request without a bearer token. Guests
+# should get a `guest` phone token, which reaches only /api/phone/* and never
+# Home Assistant. KIRA_TOKEN and owner phone tokens give full house control —
+# do not share them.
+
+name: kira-ai
+
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    container_name: kira-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: "${KIRA_TUNNEL_TOKEN:?set KIRA_TUNNEL_TOKEN in .env}"
+    depends_on:
+      - bridge

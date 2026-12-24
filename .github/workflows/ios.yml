@@ -1,0 +1,57 @@
+name: iOS unsigned build
+
+# Builds an unsigned Kira.ipa on GitHub's macOS runner. Sideloadly (or any
+# Apple-ID signing tool) signs that IPA for the phone. No Apple certificate is
+# stored in this repository.
+#
+# Download the artifact from the workflow run, then follow docs/phone.md.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project Kira.xcodeproj \
+            -scheme Kira \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/Kira.app out/Payload/
+          (cd out && zip -qry ../Kira-unsigned.ipa Payload)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kira-unsigned-ipa
+          path: ios/Kira-unsigned.ipa
+          if-no-files-found: error

@@ -8,7 +8,9 @@ Two faces, one process:
 
 Auth is a single bearer token (`KIRA_TOKEN`). It is a LAN service; it is not
 designed to be exposed to the internet, and it will refuse to start without a
-token rather than run open.
+token rather than run open. For the optional phone app, `/api/phone/*` also
+accepts named tokens from `KIRA_PHONE_TOKENS` with a role (`guest` or `owner`),
+so a tunnel can expose the bridge without handing friends the house token.
 """
 
 from __future__ import annotations
@@ -36,16 +38,24 @@ from .events import EventBus
 from .library import Library
 from .music import MusicRouter
 from .net import NetGate
+from .phone import (
+    PhoneIdentity,
+    PhoneRateLimiter,
+    guest_answer,
+    identify_phone,
+)
 from .router import KiraRouter, clean_for_speech
 from .social import SocialService
 from .status import collect
 from .store import Store
+from .voice import MediaError, VoiceError, VoiceService, decode_audio
 from .web import WebTools, research_summariser
 
 log = logging.getLogger("kira.app")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
 MAX_SNAPSHOT_BYTES = 6 * 1024 * 1024
+MAX_PHONE_AUDIO_BYTES = 10 * 1024 * 1024
 
 
 class Kira:
@@ -69,6 +79,8 @@ class Kira:
         self.social = SocialService(settings, self.store, self.gate, self.bus)
         self.music = MusicRouter(settings, self.store, self.gate, self.bus, self.ha)
         self.library = Library(settings, self.store, self.bus, ha=self.ha)
+        self.voice = VoiceService(settings)
+        self.phone_limiter = PhoneRateLimiter(settings.phone_rate_per_min)
 
         self._status_cache: dict[str, Any] = {}
         self._status_task: asyncio.Task | None = None
@@ -164,11 +176,20 @@ async def auth_guard(request: Request, call_next):  # type: ignore[no-untyped-de
 
     header = request.headers.get("authorization", "")
     provided = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    if not _token_matches(provided, expected):
+    identity: PhoneIdentity | None = None
+    if _token_matches(provided, expected):
+        identity = PhoneIdentity(name="owner", role="owner", token="")
+    elif path.startswith("/api/phone/"):
+        identity = identify_phone(provided, kira.settings.phone_tokens)
+    elif identify_phone(provided, kira.settings.phone_tokens) is not None:
+        # A valid phone token used outside the phone API is not a bad guess.
+        return JSONResponse({"detail": "this token is limited to the phone API"}, status_code=403)
+    if identity is None:
         _AUTH_FAILURES.setdefault(key, []).append(now)
         return JSONResponse({"detail": "unauthorized"}, status_code=401)
 
     _AUTH_FAILURES.pop(key, None)
+    request.state.phone = identity
     return await call_next(request)
 
 
@@ -214,6 +235,45 @@ def require_token(authorization: str | None = Header(default=None)) -> None:
 
 
 Auth = Depends(require_token)
+
+
+def _identity(request: Request) -> PhoneIdentity:
+    """The caller of a /api/phone/* route; the middleware already checked it."""
+    identity = getattr(request.state, "phone", None)
+    if not isinstance(identity, PhoneIdentity):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    return identity
+
+
+def _phone_limit(identity: PhoneIdentity) -> None:
+    if not kira.phone_limiter.allow(identity):
+        raise HTTPException(
+            status_code=429, detail="too many requests, wait a minute",
+            headers={"Retry-After": "60"},
+        )
+
+
+async def _phone_reply(identity: PhoneIdentity, text: str, speak: bool) -> dict[str, Any]:
+    """One phone turn. Owners get the house router; guests get research only."""
+    if identity.is_owner:
+        answer = await kira.router.handle(text, source="text")
+        reply, engine = answer.text, answer.engine
+    else:
+        reply, engine = await guest_answer(kira.settings, kira.web, text)
+
+    audio_b64 = None
+    if speak and reply:
+        try:
+            audio_b64 = base64.b64encode(await kira.voice.synthesize(reply)).decode("ascii")
+        except VoiceError as exc:
+            log.warning("phone TTS failed: %s", exc)
+    return {
+        "text": text,
+        "reply": reply,
+        "engine": engine,
+        "audio": audio_b64,
+        "audio_mime": "audio/wav" if audio_b64 else None,
+    }
 
 
 def _required_text(body: dict[str, Any], field: str, limit: int = MAX_TEXT_CHARS) -> str:
@@ -438,7 +498,8 @@ async def root() -> dict[str, Any]:
         "service": "KIRA bridge",
         "docs": "/docs",
         "endpoints": [
-            "/v1/chat/completions", "/api/command", "/api/status", "/api/state",
+            "/v1/chat/completions",             "/api/command", "/api/status", "/api/state",
+            "/api/phone/me", "/api/phone/chat", "/api/phone/voice",
             "/api/brain", "/api/intruder", "/api/cameras", "/api/vision/screen", "/ws",
         ],
     }
@@ -551,6 +612,63 @@ async def state() -> dict[str, Any]:
             "recent": kira.store.recent_music_plays(10),
         },
     }
+
+
+# ------------------------------------------------------------------ phone app
+# These routes accept either KIRA_TOKEN or a named phone token (see phone.py).
+# The auth middleware has already resolved `request.state.phone`.
+@app.get("/api/phone/me")
+async def phone_me(request: Request) -> dict[str, Any]:
+    identity = _identity(request)
+    return {
+        "name": identity.name,
+        "role": identity.role,
+        "voice": True,
+        "version": "1.0.0",
+    }
+
+
+@app.post("/api/phone/chat")
+async def phone_chat(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+    identity = _identity(request)
+    _phone_limit(identity)
+    text = _required_text(body, "text")
+    return await _phone_reply(identity, text, bool(body.get("speak", True)))
+
+
+@app.post("/api/phone/voice")
+async def phone_voice(request: Request) -> dict[str, Any]:
+    """Raw audio body (WAV 16 kHz mono preferred; m4a and others via ffmpeg)."""
+    identity = _identity(request)
+    _phone_limit(identity)
+    declared = request.headers.get("content-length")
+    if declared:
+        try:
+            if int(declared) > MAX_PHONE_AUDIO_BYTES:
+                raise HTTPException(status_code=413, detail="recording is too large (max 10 MB)")
+        except ValueError:
+            pass
+    audio = await request.body()
+    if not audio:
+        raise HTTPException(status_code=422, detail="audio body is required")
+    if len(audio) > MAX_PHONE_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="recording is too large (max 10 MB)")
+    try:
+        pcm = await decode_audio(kira.settings.ffmpeg_path, audio)
+    except MediaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        transcript = await kira.voice.transcribe(pcm)
+    except VoiceError as exc:
+        log.warning("phone STT failed: %s", exc)
+        raise HTTPException(status_code=502, detail="speech recognition is not available") from exc
+    if not transcript.strip():
+        return {
+            "transcript": "", "text": "", "reply": "I didn't catch that.",
+            "engine": "stt", "audio": None, "audio_mime": None,
+        }
+    result = await _phone_reply(identity, transcript, True)
+    return {"transcript": transcript, **result}
 
 
 # ---------------------------------------------------------------- gate and web

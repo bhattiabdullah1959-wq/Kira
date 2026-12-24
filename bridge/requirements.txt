@@ -8,3 +8,5 @@ mutagen>=1.47,<2.0
 # YouTube skill (it never downloads audio). It used to be installed bare in the
 # Dockerfile; it is listed here so the lock pins it like everything else.
 yt-dlp>=2025.1
+# Wyoming protocol client for the phone app's speech path (whisper/piper).
+wyoming>=1.9,<2.0
