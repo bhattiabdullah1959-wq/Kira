@@ -149,7 +149,8 @@ Push this repo to GitHub. The workflow **iOS unsigned build**
 (`.github/workflows/ios.yml`) runs on every push to `ios/` or when you press
 **Run workflow**. It:
 
-1. installs XcodeGen on a `macos-15` runner,
+1. downloads the pinned XcodeGen 2.49.1 release (checked against its SHA-256)
+   on a `macos-15-intel` runner,
 2. generates `Kira.xcodeproj` from `ios/project.yml`,
 3. builds `Kira.app` for `iphoneos` with `CODE_SIGNING_ALLOWED=NO`,
 4. packages it as `Kira-unsigned.ipa` and uploads it as the artifact

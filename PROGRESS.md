@@ -1618,10 +1618,15 @@ failure window, chunked audio over the cap is 413 before decoding, busy gate
 returns 503 with Retry-After 5, ffmpeg arguments carry the protocol whitelist,
 guest web lookup writes no `web_turns` row; `test_api.py` auth-throttle test
 updated for the new order). `test_decode_audio_other_rates_use_ffmpeg` ran
-against the sandbox's real ffmpeg 7.0.2 with the new flags. Not verified: the
-Swift changes were not compiled here (no Swift compiler in this container);
-the GitHub macOS build was still `queued`; no tunnel, Cloudflare, real
-whisper/piper or Hermes gateway was exercised.
+against the sandbox's real ffmpeg 7.0.2 with the new flags. Not verified: the Swift changes were not compiled here (no Swift compiler in this container).
+The first GitHub macOS runs on arm64 `macos-15` never started: both were
+cancelled after "The job was not acquired by Runner of type hosted even after
+multiple attempts". The workflow now uses `macos-15-intel` (x64, 4 CPU / 14 GB)
+and downloads the pinned XcodeGen 2.49.1 release zip with a SHA-256 check
+instead of `brew install xcodegen`, which sat for over 7 minutes on the first
+Intel run. Build outcome is on the Actions tab (latest `iOS unsigned build`
+run). No tunnel, Cloudflare, real whisper/piper or Hermes gateway was
+exercised.
 
 **2026-12-15 — Full review, stage 7: features the house needs.**
 - **Timers now ring.** Home Assistant's `timer.*` helper only changes state when
