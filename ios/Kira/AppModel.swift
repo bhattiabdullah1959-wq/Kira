@@ -89,11 +89,16 @@ final class AppModel: ObservableObject {
                 errorText = nil
             }
         } catch {
-            status = .offline
             if case APIClient.APIError.rejected(401, _) = error {
                 signOut(message: "KIRA refused this token. Ask the owner for a new invite.")
-            } else if !silent {
-                errorText = message(for: error)
+            } else if isNetworkError(error) {
+                status = .offline
+                if !silent { errorText = message(for: error) }
+            } else {
+                // The server answered with an error status (429, 5xx, …): we are
+                // online, so do not tell the user the network is gone.
+                status = .connected
+                if !silent { errorText = message(for: error) }
             }
         }
     }
@@ -106,7 +111,8 @@ final class AppModel: ObservableObject {
             errorText = "Enter a server address like https://kira.example.com"
             return
         }
-        guard !secret.isEmpty else {
+        guard !secret.isEmpty,
+              secret.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7f }) else {
             errorText = "Enter your KIRA token."
             return
         }
@@ -123,7 +129,13 @@ final class AppModel: ObservableObject {
             status = .connected
             startMonitor()
         } catch {
-            status = .offline
+            // Keep a session that already works: a typo in Settings must not
+            // log the user out or claim the network is down.
+            if !isNetworkError(error) && identity != nil {
+                status = .connected
+            } else {
+                status = .offline
+            }
             errorText = message(for: error)
         }
     }
@@ -153,15 +165,38 @@ final class AppModel: ObservableObject {
     /// Handles `kira://connect?url=...&token=...&name=...` invite links and
     /// tries to connect at once; the form is filled in if the attempt fails.
     func handle(url: URL) {
-        guard url.scheme?.lowercased() == "kira" else { return }
+        guard url.scheme?.lowercased() == "kira",
+              url.host?.lowercased() == "connect" else { return }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let urlItem = items.first { $0.name == "url" || $0.name == "server" }?.value
-        let tokenItem = items.first { $0.name == "token" }?.value
-        guard let urlItem, let tokenItem, !urlItem.isEmpty, !tokenItem.isEmpty else { return }
-        server = urlItem
-        token = tokenItem
-        status = .connecting
-        Task { await connect(serverAddress: urlItem, token: tokenItem) }
+        let urlItem = items.first { $0.name == "url" || $0.name == "server" }?.value?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let tokenItem = items.first { $0.name == "token" }?.value?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let rawServer = urlItem, let rawToken = tokenItem,
+              !rawServer.isEmpty, !rawToken.isEmpty else { return }
+        // An invite must use https; a plain-http link could leak the token in transit.
+        guard let parsed = URL(string: rawServer), parsed.scheme?.lowercased() == "https" else {
+            errorText = "This invite link is not secure. Ask the owner for a new HTTPS link."
+            return
+        }
+        let previousServer = server
+        let previousToken = token
+        let hadSession = identity != nil
+        Task {
+            await connect(serverAddress: rawServer, token: rawToken)
+            guard errorText != nil else { return }
+            if hadSession {
+                // A bad link must not break a connection that already works.
+                server = previousServer
+                token = previousToken
+                await refresh(silent: true)
+                if status == .connected { errorText = nil }
+            } else {
+                // Leave the form filled in so the user can fix it and retry.
+                server = rawServer
+                token = rawToken
+            }
+        }
     }
 
     // ---------------------------------------------------------------- chat
@@ -229,10 +264,26 @@ final class AppModel: ObservableObject {
     }
 
     private func failed(_ error: Error) {
-        status = .offline
+        if case APIClient.APIError.rejected(401, _) = error {
+            signOut(message: "KIRA refused this token. Ask the owner for a new invite.")
+            return
+        }
+        status = isNetworkError(error) ? .offline : .connected
         let text = message(for: error)
         errorText = text
         messages.append(ChatMessage(role: .kira, text: text, isError: true))
+    }
+
+    private func isNetworkError(_ error: Error) -> Bool {
+        if let api = error as? APIClient.APIError {
+            switch api {
+            case .network, .badURL:
+                return true
+            case .rejected:
+                return false
+            }
+        }
+        return true
     }
 
     private func message(for error: Error) -> String {

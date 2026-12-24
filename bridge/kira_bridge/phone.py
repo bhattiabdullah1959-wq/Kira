@@ -22,6 +22,7 @@ import hmac
 import logging
 import re
 import time
+import uuid
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
@@ -128,6 +129,30 @@ class PhoneRateLimiter:
         return True
 
 
+class PhoneGate:
+    """How many phone turns may run at once; extra callers are told "busy".
+
+    One house GPU and one whisper/piper pair cannot serve an unlimited crowd:
+    without a gate, friends' requests queue inside Ollama and time out one by
+    one. The counter is asyncio-safe because every acquire/release runs on the
+    bridge's single event loop with no await in between.
+    """
+
+    def __init__(self, max_concurrent: int) -> None:
+        self.limit = max(1, max_concurrent)
+        self.active = 0
+
+    def acquire(self) -> bool:
+        if self.active >= self.limit:
+            return False
+        self.active += 1
+        return True
+
+    def release(self) -> None:
+        if self.active > 0:
+            self.active -= 1
+
+
 def _speakable(text: str) -> str:
     cleaned = clean_for_speech(text)
     cleaned, promo = strip_promotions(cleaned)
@@ -147,6 +172,9 @@ async def research_chat(settings: Settings, text: str) -> str:
                 headers={
                     "Authorization": f"Bearer {settings.research_key}",
                     "Content-Type": "application/json",
+                    # A fresh session per turn: guests never share history with
+                    # each other, with the house profile or with web summaries.
+                    "X-Hermes-Session-Id": f"kira-guest-{uuid.uuid4().hex}",
                 },
                 json={
                     "model": settings.research_model,
@@ -176,7 +204,7 @@ async def guest_answer(
     """Reply for a guest. Returns `(reply, engine)` and never touches the house."""
     chat = chat or (lambda question: research_chat(settings, question))
     if web is not None and web.should_look_up(text):
-        result = await web.ask(text)
+        result = await web.ask(text, record=False)
         reply = _speakable(str(result.get("answer") or ""))
         if result.get("used_web") and reply:
             return reply, "web"
@@ -188,7 +216,7 @@ async def guest_answer(
 
     # No brain answer: one gated lookup is a better fallback than a refusal.
     if web is not None:
-        result = await web.ask(text)
+        result = await web.ask(text, record=False)
         reply = _speakable(str(result.get("answer") or ""))
         if result.get("used_web") and reply:
             return reply, "web"

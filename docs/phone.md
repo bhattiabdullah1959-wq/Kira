@@ -28,7 +28,7 @@ Two kinds of phone token, chosen per person in `.env`:
 
 | role | can do | cannot do |
 | --- | --- | --- |
-| `guest` | ask questions by voice or text; web searches go through the gated search and the research profile | control lights or media, read cameras, change settings, use the house Hermes profile, appear in the household transcript |
+| `guest` | ask questions by voice or text; web searches go through the gated search and the research profile | control lights or media, read cameras, change settings, use the house Hermes profile, appear in the household transcript or the owner's web log |
 | `owner` | everything the house router does (Home Assistant intents + Hermes) through the phone API | touch the panel API, cameras, WebSocket or settings (those stay `KIRA_TOKEN` only) |
 
 Both roles are accepted **only** on `/api/phone/*`. Every other route still
@@ -98,6 +98,7 @@ Example `.env`:
 ```bash
 KIRA_PHONE_TOKENS=me:owner:<your token>,alex:guest:<alex token>,sam:guest:<sam token>
 KIRA_PHONE_RATE_PER_MIN=12    # default: requests per minute per token
+KIRA_PHONE_MAX_CONCURRENT=2   # default: phone turns (chat or voice) running at once
 ```
 
 Apply it by recreating the bridge (it reads `.env` at container creation):
@@ -120,6 +121,21 @@ docker compose --env-file .env \
   old tokens stop working at once).
 - The bridge rate-limits each phone token (default 12 requests a minute, HTTP
   429 after that). `phone_chat`/`phone_voice` from the same token share it.
+- Twenty bad token guesses from one address do not lock out a valid token: the
+  bridge checks the token before it counts a failed attempt, so a stranger
+  cannot block your friends while the tunnel shares one client address.
+
+### How many people can use it at once
+
+- **Number of people (tokens):** no hard limit. Add as many entries as you need.
+- **Per person:** `KIRA_PHONE_RATE_PER_MIN` requests a minute (default 12).
+- **At the same time:** `KIRA_PHONE_MAX_CONCURRENT` phone turns, chat or voice
+  (default 2). A caller over that limit gets HTTP 503 `Kira is busy right now.
+  Try again in a moment.` at once instead of waiting in a long queue.
+- **Real ceiling:** the AI box has one RTX 3060 12 GB and one whisper/piper
+  pair. One or two voice conversations at a time is the expected load; more
+  friends can use KIRA, but they wait for a free turn slot. Home Assistant
+  voice turns on the satellites are separate and still share the same GPU.
 
 ## 3. Build the IPA and sideload it
 
@@ -201,7 +217,9 @@ print("kira://connect?" + urlencode({"url": url, "token": token, "name": name}))
 EOF
 ```
 
-Tapping the link opens KIRA, fills the form and connects at once. The link
+Tapping the link opens KIRA, fills the form and connects at once. The app only
+accepts invite links whose `url` uses `https://`; an `http://` link is refused,
+and a bad link does not break a connection that already works. The link
 contains the token, so send it privately (not in a group chat). If it leaks,
 remove that entry from `KIRA_PHONE_TOKENS` and recreate the bridge.
 
@@ -240,7 +258,8 @@ curl -s https://kira.example.com/api/phone/voice \
 ```
 
 Limits: 10 MB per recording, 60 seconds of audio after decoding, 2000 characters
-per chat message.
+per chat message, `KIRA_PHONE_MAX_CONCURRENT` phone turns at once (default 2),
+and `KIRA_PHONE_RATE_PER_MIN` requests a minute per token (default 12).
 
 ## 6. Troubleshooting
 
@@ -250,6 +269,7 @@ per chat message.
 | "KIRA refused this token" (401) | token typo, or it was removed from `.env`; recreate the bridge after editing `.env` |
 | "This token cannot use that action" (403) | a phone token was used on a non-phone route, or the role is wrong |
 | "Too many requests" (429) | wait a minute, or raise `KIRA_PHONE_RATE_PER_MIN` |
+| "Kira is busy right now" (503) | `KIRA_PHONE_MAX_CONCURRENT` turns are already running; wait a moment, or raise that value if the box has room |
 | 502 "speech recognition is not available" | `docker logs kira-whisper`; the bridge reaches whisper at `whisper:10300` |
 | reply arrives but no sound | Piper down (`docker logs kira-piper`), or **Speak replies** is off |
 | guest says "I can't reach the brain" | `docker logs kira-hermes-research`; the research profile is separate from the house brain |

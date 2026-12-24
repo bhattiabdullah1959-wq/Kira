@@ -78,6 +78,8 @@ class Settings:
     # Phone app: `name:role:token` entries, limited to /api/phone/*. See phone.py.
     phone_tokens: str = field(default_factory=lambda: _env("KIRA_PHONE_TOKENS"))
     phone_rate_per_min: int = field(default_factory=lambda: _int("KIRA_PHONE_RATE_PER_MIN", 12))
+    # Phone turns allowed to run at once; extra callers get 503 "busy".
+    phone_max_concurrent: int = field(default_factory=lambda: _int("KIRA_PHONE_MAX_CONCURRENT", 2))
     ffmpeg_path: str = field(default_factory=lambda: _env("KIRA_FFMPEG", "ffmpeg"))
     ha_timeout_s: float = field(default_factory=lambda: float(_int("KIRA_HA_TIMEOUT_MS", 4000)) / 1000)
     hermes_timeout_s: float = field(default_factory=lambda: float(_int("KIRA_HERMES_TIMEOUT_MS", 25000)) / 1000)

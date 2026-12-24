@@ -25,7 +25,7 @@ else is listed under "Not verified" and never described as working.
 | Home Assistant | bridge conversation/service calls, announcements, camera→satellite alert map | bridge suite: 140 passed, re-run fresh 2026-12-24 (phone app) |
 | HA staging | `install-ha-box.sh` writes `secrets.yaml` from `KIRA_TOKEN`, skips it (removing any stale copy) when that token is empty, and writes the token verbatim whatever it contains | stage-2 run (4 cases) and stage-3 escaping run, below |
 | Panel | `kira-core` status/chat UI | `npm run build` passes, re-run fresh 2026-11-27 (stage 8); not run against a live bridge |
-| Phone app | bridge `/api/phone/*` with `guest`/`owner` tokens and Wyoming voice (whisper + piper); SwiftUI app in `ios/`; optional Cloudflare Tunnel compose file; `docs/phone.md` | bridge suite: 140 passed (18 phone tests, fake local Wyoming server, ffmpeg decode); **app not compiled or sideloaded; see below** |
+| Phone app | bridge `/api/phone/*` with `guest`/`owner` tokens and Wyoming voice (whisper + piper); SwiftUI app in `ios/`; optional Cloudflare Tunnel compose file; `docs/phone.md` | bridge suite: 145 passed (22 phone tests, fake local Wyoming server, real ffmpeg decode; review fixes below); **app not compiled or sideloaded; see below** |
 | Gaming mode | pause the brain, free the GPU, move the brain to another host | script logic exercised with stubs |
 | `.env` parsing | one parser per tree, never sourced: `scripts/env.sh` (repo) and `appliance/env.sh` (image, at `/usr/local/lib/kira/env.sh`) | `make -C appliance check` green; consumers run against a `.env` with quoted values |
 | Version pins | every container on an exact release tag, plus a kernel-exact akmods tag and a digest tag for BIB | 14 manifest lookups, all HTTP 200; a bogus tag returns 404, so the check discriminates |
@@ -1575,6 +1575,54 @@ real Cloudflare, and the phone voice path never talked to the real whisper or
 piper containers — only to local fake Wyoming servers and this container's
 ffmpeg, not the bridge image's.
 
+**2026-12-24 — Phone app review before first sideload and public tunnel.**
+- **Auth lockout closed (bridge).** `auth_guard` used to return 429 before it
+  looked at the bearer token, counted per client address. Behind the tunnel
+  every request has the same client address, so one stranger sending 20 bad
+  guesses every 5 minutes could stop every friend from using Kira. It now
+  checks the token first; only an invalid token is counted, and a valid token
+  still works while the failure window is full.
+- **Overload is now bounded.** `PhoneGate` allows `KIRA_PHONE_MAX_CONCURRENT`
+  phone turns at once (chat or voice, default 2); extra callers get HTTP 503
+  `Kira is busy right now. Try again in a moment.` at once. The answer to "how
+  many people": no limit on tokens, `KIRA_PHONE_RATE_PER_MIN` (12) requests a
+  minute per token, 2 turns running at once by default, and the one RTX 3060 /
+  whisper / piper pair is the real ceiling. HA satellite voice is separate and
+  shares the GPU.
+- **Body caps cannot be bypassed with chunked encoding.** `/api/phone/voice`
+  and `/api/phone/chat` read the request stream with a hard byte limit (10 MB
+  audio, 64 KB JSON) instead of trusting `Content-Length`; `/api/phone/chat`
+  parses its own bounded JSON.
+- **ffmpeg is pinned to the local temp file.** `-protocol_whitelist file` on
+  the input and `pipe` on the output, plus `-nostdin`: an uploaded playlist can
+  no longer make ffmpeg fetch an HTTP/FTP/file URL from inside the compose
+  network. Verified with real ffmpeg 7.0.2 on an 8 kHz WAV resample.
+- **Guest lookups leave no house trace.** `WebTools.ask(record=False)` is used
+  by `guest_answer`: no `web_turns` row, no `web` event on the panel bus. Guest
+  answers also send a fresh `X-Hermes-Session-Id` per turn (both in
+  `research_chat` and `research_summariser`), so guests cannot read each
+  other's history through the research gateway. Hermes' own session behaviour
+  is unverified here (no gateway running).
+- **iOS fixes (not yet compiled).** `AppModel.handle(url:)` now requires
+  `kira://connect`, an `https://` server URL and a valid token, and a failed
+  invite no longer overwrites a working session; `failed(_:)` and `refresh`
+  keep `connected` on HTTP errors, go `offline` only on network errors, and
+  sign out on 401; `connect` keeps an existing session on a bad edit;
+  `KiraApp` marks the `.task` closure `@MainActor`; Keychain items are
+  `AfterFirstUnlockThisDeviceOnly`; requests use
+  `reloadIgnoringLocalCacheData`; `project.yml` adds
+  `NSLocalNetworkUsageDescription` for LAN use.
+
+Evidence: bridge suite **145 passed** (new cases: valid token survives the
+failure window, chunked audio over the cap is 413 before decoding, busy gate
+returns 503 with Retry-After 5, ffmpeg arguments carry the protocol whitelist,
+guest web lookup writes no `web_turns` row; `test_api.py` auth-throttle test
+updated for the new order). `test_decode_audio_other_rates_use_ffmpeg` ran
+against the sandbox's real ffmpeg 7.0.2 with the new flags. Not verified: the
+Swift changes were not compiled here (no Swift compiler in this container);
+the GitHub macOS build was still `queued`; no tunnel, Cloudflare, real
+whisper/piper or Hermes gateway was exercised.
+
 **2026-12-15 — Full review, stage 7: features the house needs.**
 - **Timers now ring.** Home Assistant's `timer.*` helper only changes state when
   it finishes, so every KIRA timer (the quick sentence and the timers the
@@ -2107,7 +2155,8 @@ are hard to undo, and on-demand vision ("KIRA, what is this?").
   least the safe direction, and is why the command reports the IDs it saw.
 - **The phone app has never been compiled, run or sideloaded.** No macOS, Xcode or Swift
   compiler exists in this dev container, so `ios/`, `.github/workflows/ios.yml` and the
-  XcodeGen `project.yml` are written but unbuilt. The phone endpoints were tested against local
+  XcodeGen `project.yml` are written but unbuilt. The review fixes above are also
+  uncompiled; the first macOS build is their first compiler check. The phone endpoints were tested against local
   fake Wyoming servers; the real `wyoming-whisper:3.9.1` and `wyoming-piper:2.5.4` containers
   were not reachable, and the ffmpeg fallback ran with this container's ffmpeg rather than the
   bridge image's. The Cloudflare tunnel was not started (no Docker, no Cloudflare account or

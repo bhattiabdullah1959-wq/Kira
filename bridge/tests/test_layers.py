@@ -99,6 +99,14 @@ def test_web_ask_offline_is_honest_and_recorded(store):
     assert turn["used_web"] == 0 and turn["degraded_reason"] == "timeout"
 
 
+def test_web_ask_can_skip_recording_for_guests(store):
+    gate = gate_down(store, reason="timeout")
+    web = WebTools(settings, store, gate, EventBus())
+    result = asyncio_run(web.ask("who won last night", record=False))
+    assert result["used_web"] is False
+    assert store.last_web_turn() is None
+
+
 def test_web_read_blocks_private_addresses(store):
     web = WebTools(settings, store, gate_up(store), EventBus())
     with pytest.raises(PermissionError):

@@ -35,6 +35,7 @@ targets:
           - UIInterfaceOrientationPortrait
         UIRequiresFullScreen: true
         NSMicrophoneUsageDescription: "KIRA records your question so your house assistant can answer it."
+        NSLocalNetworkUsageDescription: "KIRA connects to your house assistant on your home network when the tunnel is off."
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         CFBundleURLTypes:

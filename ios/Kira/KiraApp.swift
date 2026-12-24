@@ -9,7 +9,7 @@ struct KiraApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
-                .task { model.bootstrap() }
+                .task { @MainActor in model.bootstrap() }
                 .onOpenURL { url in model.handle(url: url) }
                 .onChange(of: scenePhase) { phase in
                     if phase == .active {

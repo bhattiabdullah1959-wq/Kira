@@ -115,10 +115,15 @@ def test_failed_auth_is_throttled_per_address():
             )
             assert throttled.status_code == 429
             assert throttled.headers["retry-after"] == "60"
-            # Even the correct token waits out the window: that is the point.
+            # A valid token still works: behind the tunnel every request has the
+            # same client address, so 20 bad guesses must not lock out the owner.
             assert c.get(
                 "/api/state", headers={"Authorization": f"Bearer {TOKEN}"}
-            ).status_code == 429
+            ).status_code == 200
+            # The window is cleared by the good request; a new bad guess is 401.
+            assert c.get(
+                "/api/state", headers={"Authorization": "Bearer nope"}
+            ).status_code == 401
     finally:
         app_module._AUTH_FAILURES.clear()
 

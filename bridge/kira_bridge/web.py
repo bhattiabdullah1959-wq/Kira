@@ -15,6 +15,7 @@ import logging
 import re
 import socket
 import time
+import uuid
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -184,15 +185,25 @@ class WebTools:
         raise RuntimeError("too many redirects")
 
     # --------------------------------------------------------------------- ask
-    async def ask(self, question: str) -> dict[str, Any]:
-        """The house-facing entry point. Always returns; never hangs a turn."""
+    async def ask(self, question: str, *, record: bool = True) -> dict[str, Any]:
+        """The house-facing entry point. Always returns; never hangs a turn.
+
+        `record=False` is the guest path: nothing is written to the web log
+        and nothing is published on the house event stream, so a friend's
+        question never appears on the owner's panel or in `/api/state`.
+        """
         started = time.monotonic()
+
+        def note(used: bool, reason: str | None = None) -> None:
+            if record:
+                self.store.record_web_turn(
+                    question, used_web=used, degraded_reason=reason,
+                    latency_ms=int((time.monotonic() - started) * 1000),
+                )
+
         ok, reason = await self.gate.allowed(fresh=True)
         if not ok:
-            self.store.record_web_turn(
-                question, used_web=False, degraded_reason=reason,
-                latency_ms=int((time.monotonic() - started) * 1000),
-            )
+            note(False, reason)
             return {
                 "answer": "",
                 "used_web": False,
@@ -213,17 +224,11 @@ class WebTools:
                 raise RuntimeError("no results")
         except PermissionError as exc:
             reason = str(exc) if str(exc) in {"offline", "manual_offline", "timeout"} else "blocked"
-            self.store.record_web_turn(
-                question, used_web=False, degraded_reason=reason,
-                latency_ms=int((time.monotonic() - started) * 1000),
-            )
+            note(False, reason)
             return {"answer": "", "used_web": False, "sources": [], "degraded_reason": reason}
         except (RuntimeError, httpx.HTTPError) as exc:
             log.warning("web lookup failed: %s", exc)
-            self.store.record_web_turn(
-                question, used_web=False, degraded_reason="error",
-                latency_ms=int((time.monotonic() - started) * 1000),
-            )
+            note(False, "error")
             return {"answer": "", "used_web": False, "sources": [], "degraded_reason": "error"}
 
         sources = [{"title": r["title"], "url": r["url"]} for r in results[:3]]
@@ -242,20 +247,21 @@ class WebTools:
                     lines.append(snippet[:260])
             answer = " ".join(lines).strip()
 
-        turn_id = self.store.record_web_turn(
-            question,
-            used_web=bool(answer),
-            answer_text=answer or None,
-            latency_ms=int((time.monotonic() - started) * 1000),
-            sources=sources,
-        )
-        self.bus.publish({
-            "type": "web",
-            "turn_id": turn_id,
-            "question": question,
-            "used_web": bool(answer),
-            "sources": sources,
-        })
+        if record:
+            turn_id = self.store.record_web_turn(
+                question,
+                used_web=bool(answer),
+                answer_text=answer or None,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                sources=sources,
+            )
+            self.bus.publish({
+                "type": "web",
+                "turn_id": turn_id,
+                "question": question,
+                "used_web": bool(answer),
+                "sources": sources,
+            })
         return {
             "answer": answer,
             "used_web": bool(answer),
@@ -292,7 +298,8 @@ async def research_summariser(settings: Settings, question: str,
     async with httpx.AsyncClient(
         base_url=settings.research_url,
         headers={"Authorization": f"Bearer {settings.research_key}",
-                 "Content-Type": "application/json"},
+                 "Content-Type": "application/json",
+                 "X-Hermes-Session-Id": f"kira-web-{uuid.uuid4().hex}"},
         timeout=httpx.Timeout(12.0, connect=2.0),
     ) as client:
         resp = await client.post("/v1/chat/completions", json={

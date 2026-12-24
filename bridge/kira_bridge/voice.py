@@ -94,9 +94,13 @@ async def decode_audio(ffmpeg: str, audio: bytes) -> bytes:
             tmp.write(audio)
         try:
             proc = await asyncio.create_subprocess_exec(
-                ffmpeg, "-hide_banner", "-loglevel", "error", "-i", path,
+                # Pin the demuxer to the local temp file: uploaded audio must not
+                # make ffmpeg fetch a URL (a playlist would otherwise be SSRF).
+                ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error",
+                "-protocol_whitelist", "file", "-i", path,
                 "-vn", "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE),
-                "-t", str(MAX_RECORDING_S), "-f", "s16le", "pipe:1",
+                "-t", str(MAX_RECORDING_S), "-f", "s16le",
+                "-protocol_whitelist", "pipe", "pipe:1",
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
         except OSError as exc:

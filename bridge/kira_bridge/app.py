@@ -39,6 +39,7 @@ from .library import Library
 from .music import MusicRouter
 from .net import NetGate
 from .phone import (
+    PhoneGate,
     PhoneIdentity,
     PhoneRateLimiter,
     guest_answer,
@@ -56,6 +57,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 MAX_SNAPSHOT_BYTES = 6 * 1024 * 1024
 MAX_PHONE_AUDIO_BYTES = 10 * 1024 * 1024
+MAX_PHONE_JSON_BYTES = 64 * 1024
 
 
 class Kira:
@@ -81,6 +83,7 @@ class Kira:
         self.library = Library(settings, self.store, self.bus, ha=self.ha)
         self.voice = VoiceService(settings)
         self.phone_limiter = PhoneRateLimiter(settings.phone_rate_per_min)
+        self.phone_gate = PhoneGate(settings.phone_max_concurrent)
 
         self._status_cache: dict[str, Any] = {}
         self._status_task: asyncio.Task | None = None
@@ -170,9 +173,6 @@ async def auth_guard(request: Request, call_next):  # type: ignore[no-untyped-de
 
     key = _client_key(request)
     now = time.monotonic()
-    if len(_auth_attempts(key, now)) >= _AUTH_MAX_FAILURES:
-        return JSONResponse({"detail": "too many failed attempts"}, status_code=429,
-                            headers={"Retry-After": "60"})
 
     header = request.headers.get("authorization", "")
     provided = header[7:].strip() if header.lower().startswith("bearer ") else ""
@@ -183,9 +183,18 @@ async def auth_guard(request: Request, call_next):  # type: ignore[no-untyped-de
         identity = identify_phone(provided, kira.settings.phone_tokens)
     elif identify_phone(provided, kira.settings.phone_tokens) is not None:
         # A valid phone token used outside the phone API is not a bad guess.
+        _AUTH_FAILURES.pop(key, None)
         return JSONResponse({"detail": "this token is limited to the phone API"}, status_code=403)
     if identity is None:
-        _AUTH_FAILURES.setdefault(key, []).append(now)
+        # Check the token first, then count the failure. Behind the tunnel every
+        # request shares one client address, so a lockout checked before the
+        # token would let one stranger with 20 bad guesses stop every friend.
+        recent = _auth_attempts(key, now)
+        if len(recent) >= _AUTH_MAX_FAILURES:
+            return JSONResponse({"detail": "too many failed attempts"}, status_code=429,
+                                headers={"Retry-After": "60"})
+        recent.append(now)
+        _AUTH_FAILURES[key] = recent
         return JSONResponse({"detail": "unauthorized"}, status_code=401)
 
     _AUTH_FAILURES.pop(key, None)
@@ -251,6 +260,38 @@ def _phone_limit(identity: PhoneIdentity) -> None:
             status_code=429, detail="too many requests, wait a minute",
             headers={"Retry-After": "60"},
         )
+
+
+def _phone_enter() -> None:
+    """Take one of the phone turn slots, or say the box is busy."""
+    if not kira.phone_gate.acquire():
+        raise HTTPException(
+            status_code=503, detail="Kira is busy right now. Try again in a moment.",
+            headers={"Retry-After": "5"},
+        )
+
+
+async def _read_limited_body(request: Request, limit: int, too_large: str) -> bytes:
+    """Read a request body up to `limit` bytes; stop at once when it crosses.
+
+    A Content-Length check alone can be bypassed with chunked encoding, so the
+    stream itself is counted. Used on the guest-reachable phone routes.
+    """
+    declared = request.headers.get("content-length")
+    if declared:
+        try:
+            if int(declared) > limit:
+                raise HTTPException(status_code=413, detail=too_large)
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            raise HTTPException(status_code=413, detail=too_large)
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 async def _phone_reply(identity: PhoneIdentity, text: str, speak: bool) -> dict[str, Any]:
@@ -629,11 +670,24 @@ async def phone_me(request: Request) -> dict[str, Any]:
 
 
 @app.post("/api/phone/chat")
-async def phone_chat(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+async def phone_chat(request: Request) -> dict[str, Any]:
     identity = _identity(request)
     _phone_limit(identity)
+    raw = await _read_limited_body(
+        request, MAX_PHONE_JSON_BYTES, "request body is too large"
+    )
+    try:
+        body = json.loads(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="body must be JSON") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="body must be a JSON object")
     text = _required_text(body, "text")
-    return await _phone_reply(identity, text, bool(body.get("speak", True)))
+    _phone_enter()
+    try:
+        return await _phone_reply(identity, text, bool(body.get("speak", True)))
+    finally:
+        kira.phone_gate.release()
 
 
 @app.post("/api/phone/voice")
@@ -641,34 +695,31 @@ async def phone_voice(request: Request) -> dict[str, Any]:
     """Raw audio body (WAV 16 kHz mono preferred; m4a and others via ffmpeg)."""
     identity = _identity(request)
     _phone_limit(identity)
-    declared = request.headers.get("content-length")
-    if declared:
-        try:
-            if int(declared) > MAX_PHONE_AUDIO_BYTES:
-                raise HTTPException(status_code=413, detail="recording is too large (max 10 MB)")
-        except ValueError:
-            pass
-    audio = await request.body()
+    audio = await _read_limited_body(
+        request, MAX_PHONE_AUDIO_BYTES, "recording is too large (max 10 MB)"
+    )
     if not audio:
         raise HTTPException(status_code=422, detail="audio body is required")
-    if len(audio) > MAX_PHONE_AUDIO_BYTES:
-        raise HTTPException(status_code=413, detail="recording is too large (max 10 MB)")
+    _phone_enter()
     try:
-        pcm = await decode_audio(kira.settings.ffmpeg_path, audio)
-    except MediaError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    try:
-        transcript = await kira.voice.transcribe(pcm)
-    except VoiceError as exc:
-        log.warning("phone STT failed: %s", exc)
-        raise HTTPException(status_code=502, detail="speech recognition is not available") from exc
-    if not transcript.strip():
-        return {
-            "transcript": "", "text": "", "reply": "I didn't catch that.",
-            "engine": "stt", "audio": None, "audio_mime": None,
-        }
-    result = await _phone_reply(identity, transcript, True)
-    return {"transcript": transcript, **result}
+        try:
+            pcm = await decode_audio(kira.settings.ffmpeg_path, audio)
+        except MediaError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        try:
+            transcript = await kira.voice.transcribe(pcm)
+        except VoiceError as exc:
+            log.warning("phone STT failed: %s", exc)
+            raise HTTPException(status_code=502, detail="speech recognition is not available") from exc
+        if not transcript.strip():
+            return {
+                "transcript": "", "text": "", "reply": "I didn't catch that.",
+                "engine": "stt", "audio": None, "audio_mime": None,
+            }
+        result = await _phone_reply(identity, transcript, True)
+        return {"transcript": transcript, **result}
+    finally:
+        kira.phone_gate.release()
 
 
 # ---------------------------------------------------------------- gate and web

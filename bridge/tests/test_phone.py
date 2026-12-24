@@ -26,6 +26,7 @@ from kira_bridge.config import settings
 from kira_bridge.phone import (
     GUEST_NO_WEB,
     GUEST_OFFLINE,
+    PhoneGate,
     PhoneIdentity,
     PhoneRateLimiter,
     guest_answer,
@@ -45,6 +46,7 @@ PHONE_ENV = f"alice:guest:{ALICE},owner-eve:owner:{OWNER}"
 def _clean_auth_state(monkeypatch):
     app_module._AUTH_FAILURES.clear()
     monkeypatch.setattr(kira, "phone_limiter", PhoneRateLimiter(100))
+    monkeypatch.setattr(kira, "phone_gate", PhoneGate(100))
     yield
     app_module._AUTH_FAILURES.clear()
 
@@ -97,12 +99,14 @@ class FakeWeb:
         self.answer = answer
         self.used = used
         self.asked: list[str] = []
+        self.recorded: list[bool] = []
 
     def should_look_up(self, text: str) -> bool:
         return self.live
 
-    async def ask(self, question: str):
+    async def ask(self, question: str, *, record: bool = True):
         self.asked.append(question)
+        self.recorded.append(record)
         return {"answer": self.answer, "used_web": self.used,
                 "sources": [], "degraded_reason": None if self.used else "offline"}
 
@@ -131,6 +135,8 @@ def test_guest_live_question_uses_the_gated_web_search():
     assert engine == "web"
     assert "rained" in reply
     assert web.asked == ["what is the weather today"]
+    # A guest lookup must not be written to the house web log or event stream.
+    assert web.recorded == [False]
 
 
 def test_guest_with_no_web_and_no_brain_says_so():
@@ -513,3 +519,88 @@ def test_phone_voice_rejects_bad_input_and_reports_stt_failure(monkeypatch):
         )
         assert resp.status_code == 502
         assert resp.json()["detail"] == "speech recognition is not available"
+
+
+def test_valid_phone_token_is_not_locked_out_by_bad_guesses(monkeypatch):
+    monkeypatch.setattr(kira, "settings", phone_settings())
+    with client() as c:
+        wrong = {"Authorization": "Bearer wrong-token-000000"}
+        for _ in range(app_module._AUTH_MAX_FAILURES):
+            assert c.get("/api/phone/me", headers=wrong).status_code == 401
+        assert c.get("/api/phone/me", headers=wrong).status_code == 429
+        # One stranger's guesses do not stop Alice from using Kira.
+        ok = c.get("/api/phone/me", headers={"Authorization": f"Bearer {ALICE}"})
+        assert ok.status_code == 200
+        assert ok.json()["name"] == "alice"
+
+
+def test_phone_bodies_are_capped_even_when_chunked(monkeypatch):
+    monkeypatch.setattr(kira, "settings", phone_settings())
+    monkeypatch.setattr(app_module, "MAX_PHONE_AUDIO_BYTES", 1024)
+    called = []
+
+    async def no_decode(ffmpeg, audio):
+        called.append(audio)
+        return b""
+
+    monkeypatch.setattr(app_module, "decode_audio", no_decode)
+
+    def chunks():
+        for _ in range(4):
+            yield b"x" * 400
+
+    with client() as c:
+        guest = {"Authorization": f"Bearer {ALICE}", "Content-Type": "audio/wav"}
+        resp = c.post("/api/phone/voice", headers=guest, content=chunks())
+        assert resp.status_code == 413
+        assert resp.json()["detail"] == "recording is too large (max 10 MB)"
+        assert called == []
+
+
+async def _fake_guest(settings_arg, web, text):
+    return "Hi.", "research"
+
+
+def test_phone_gate_says_busy_when_slots_are_full(monkeypatch):
+    monkeypatch.setattr(kira, "settings", phone_settings())
+    gate = PhoneGate(1)
+    assert gate.acquire() is True
+    assert gate.acquire() is False
+    monkeypatch.setattr(kira, "phone_gate", gate)
+    monkeypatch.setattr(app_module, "guest_answer", _fake_guest)
+
+    with client() as c:
+        resp = c.post(
+            "/api/phone/chat",
+            headers={"Authorization": f"Bearer {ALICE}"},
+            json={"text": "hello"},
+        )
+        assert resp.status_code == 503
+        assert resp.json()["detail"] == "Kira is busy right now. Try again in a moment."
+        assert resp.headers["retry-after"] == "5"
+    gate.release()
+    assert gate.active == 0 and gate.acquire() is True
+
+
+def test_decode_audio_pins_ffmpeg_to_the_local_file(monkeypatch):
+    seen: dict = {}
+
+    async def fake_exec(*args, **kwargs):
+        seen["args"] = list(args)
+
+        class Proc:
+            returncode = 0
+
+            async def communicate(self):
+                return b"\x00\x00" * 10, b""
+
+        return Proc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    out = asyncio_run(decode_audio("ffmpeg", b"not-a-wav"))
+    assert out == b"\x00\x00" * 10
+    args = seen["args"]
+    i = args.index("-i")
+    assert args[i - 2:i] == ["-protocol_whitelist", "file"]
+    assert args[args.index("pipe:1") - 2:args.index("pipe:1")] == ["-protocol_whitelist", "pipe"]
+    assert "-nostdin" in args

@@ -57,6 +57,7 @@ struct APIClient {
         timeout: TimeInterval
     ) -> URLRequest {
         var request = URLRequest(url: baseURL.appendingPathComponent(path))
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.httpMethod = method
         request.timeoutInterval = timeout
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
