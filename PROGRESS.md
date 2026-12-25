@@ -25,7 +25,7 @@ else is listed under "Not verified" and never described as working.
 | Home Assistant | bridge conversation/service calls, announcements, camera→satellite alert map | bridge suite: 140 passed, re-run fresh 2026-12-24 (phone app) |
 | HA staging | `install-ha-box.sh` writes `secrets.yaml` from `KIRA_TOKEN`, skips it (removing any stale copy) when that token is empty, and writes the token verbatim whatever it contains | stage-2 run (4 cases) and stage-3 escaping run, below |
 | Panel | `kira-core` status/chat UI | `npm run build` passes, re-run fresh 2026-11-27 (stage 8); not run against a live bridge |
-| Phone app | bridge `/api/phone/*` with `guest`/`owner` tokens and Wyoming voice (whisper + piper); SwiftUI app in `ios/` with KIRA theme, chat sidebar, Chat/Talk switch, native orb and app icon; optional Cloudflare Tunnel compose file; `docs/phone.md` | bridge suite: 145 passed (22 phone tests, fake local Wyoming server, real ffmpeg decode; review fixes below); app **compiles on GitHub Actions** (run 51703065878, artifact `Kira-unsigned-ipa`, 15 Swift files + app icon); **not sideloaded, UI not viewed; see below** |
+| Phone app | bridge `/api/phone/*` with `guest`/`owner` tokens and Wyoming voice (whisper + piper); SwiftUI app in `ios/` with KIRA theme, chat sidebar, Chat/Talk switch, native orb (Low Power Mode guard) and app icon; optional Cloudflare Tunnel compose file; `docs/phone.md` | bridge suite: 145 passed (22 phone tests, fake local Wyoming server, real ffmpeg decode; review fixes below); app **compiles on GitHub Actions** (run 51703065878, then 51705806728 after the orb low-power guard; artifact `Kira-unsigned-ipa`, 15 Swift files + app icon); **not sideloaded, UI not viewed; see below** |
 | Gaming mode | pause the brain, free the GPU, move the brain to another host | script logic exercised with stubs |
 | `.env` parsing | one parser per tree, never sourced: `scripts/env.sh` (repo) and `appliance/env.sh` (image, at `/usr/local/lib/kira/env.sh`) | `make -C appliance check` green; consumers run against a `.env` with quoted values |
 | Version pins | every container on an exact release tag, plus a kernel-exact akmods tag and a digest tag for BIB | 14 manifest lookups, all HTTP 200; a bogus tag returns 404, so the check discriminates |
@@ -1552,7 +1552,14 @@ spoken answer and the button's appearance were not seen. iOS Safari has no
   one still frame.
 - **Docs.** `docs/phone.md` notes the Low Power Mode behaviour under Talk mode.
 
-Evidence: pending the next GitHub build.
+Evidence: GitHub Actions run **51705806728** (attempt 1, commit `6799d3e`)
+completed success on `macos-15-intel` with Xcode 16.4 / iPhoneOS 18.5 SDK: all
+15 Swift files compiled, `Kira-unsigned.ipa` was packaged and artifact
+`Kira-unsigned-ipa` was uploaded (854,444 bytes). All Swift files also parse
+with tree-sitter-swift (syntax only). Not verified: Low Power Mode, the 20 fps
+schedule and the orb motion were not observed on an iPhone or simulator (none
+in this container), and no frame time was measured. See "Broken / not
+verified".
 
 **2026-12-25 — iPhone app redesign: KIRA brand, chat sidebar, Chat/Talk switch and the orb.**
 - **Rebrand.** New `ios/Kira/Theme.swift` takes the wall panel's palette
@@ -2240,9 +2247,11 @@ are hard to undo, and on-demand vision ("KIRA, what is this?").
   `ChatView.swift`, `AppModel.swift`, `ConnectView.swift`, `SettingsView.swift`, app icon catalog)
   was compiled by GitHub Actions run 51703065878 (attempt 2, commit `a84d537`, Xcode 16.4 /
   iPhoneOS 18.5 SDK) and uploaded as `Kira-unsigned-ipa`; the IPA was opened and holds the
-  `Kira` binary, `Assets.car` and `AppIcon60x60@2x.png`. Earlier run 51627414553 (commit
-  `526caf6`) was cancelled before a runner started, and attempt 1 of the redesign run built
-  and packaged fine but its artifact upload hit a GitHub CreateArtifact timeout. No one has
+  `Kira` binary, `Assets.car` and `AppIcon60x60@2x.png`. The orb low-power guard (commit
+  `6799d3e`) compiled in run 51705806728 (attempt 1, artifact `Kira-unsigned-ipa`, 854,444
+  bytes), but Low Power Mode itself was never switched on for the app: the 20 fps schedule,
+  the half-particle path, the pause in the background and the redrawn glow were not observed,
+  and no frame time was measured. No one has
   seen the app on a screen: there is no simulator, iPhone or screenshot here, so layout,
   spacing, sidebar, Chat/Talk switch and orb motion are visually unverified, and nothing has
   been sideloaded. The phone endpoints were tested against local fake Wyoming servers; the
