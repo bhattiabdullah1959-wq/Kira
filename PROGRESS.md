@@ -25,7 +25,7 @@ else is listed under "Not verified" and never described as working.
 | Home Assistant | bridge conversation/service calls, announcements, camera→satellite alert map | bridge suite: 140 passed, re-run fresh 2026-12-24 (phone app) |
 | HA staging | `install-ha-box.sh` writes `secrets.yaml` from `KIRA_TOKEN`, skips it (removing any stale copy) when that token is empty, and writes the token verbatim whatever it contains | stage-2 run (4 cases) and stage-3 escaping run, below |
 | Panel | `kira-core` status/chat UI | `npm run build` passes, re-run fresh 2026-11-27 (stage 8); not run against a live bridge |
-| Phone app | bridge `/api/phone/*` with `guest`/`owner` tokens and Wyoming voice (whisper + piper); SwiftUI app in `ios/` with KIRA theme, chat sidebar, Chat/Talk switch, native orb and app icon; optional Cloudflare Tunnel compose file; `docs/phone.md` | bridge suite: 145 passed (22 phone tests, fake local Wyoming server, real ffmpeg decode; review fixes below); **app not compiled or sideloaded; see below** |
+| Phone app | bridge `/api/phone/*` with `guest`/`owner` tokens and Wyoming voice (whisper + piper); SwiftUI app in `ios/` with KIRA theme, chat sidebar, Chat/Talk switch, native orb and app icon; optional Cloudflare Tunnel compose file; `docs/phone.md` | bridge suite: 145 passed (22 phone tests, fake local Wyoming server, real ffmpeg decode; review fixes below); app **compiles on GitHub Actions** (run 51703065878, artifact `Kira-unsigned-ipa`, 15 Swift files + app icon); **not sideloaded, UI not viewed; see below** |
 | Gaming mode | pause the brain, free the GPU, move the brain to another host | script logic exercised with stubs |
 | `.env` parsing | one parser per tree, never sourced: `scripts/env.sh` (repo) and `appliance/env.sh` (image, at `/usr/local/lib/kira/env.sh`) | `make -C appliance check` green; consumers run against a `.env` with quoted values |
 | Version pins | every container on an exact release tag, plus a kernel-exact akmods tag and a digest tag for BIB | 14 manifest lookups, all HTTP 200; a bogus tag returns 404, so the check discriminates |
@@ -1571,13 +1571,23 @@ spoken answer and the button's appearance were not seen. iOS Safari has no
 - **Docs.** `docs/phone.md` "Using the app" covers chats, both modes and where
   the speaker toggle lives; `ios/README.md` describes the layout.
 
-Evidence: the icon was rendered and inspected (particle sphere, three rings,
-cyan on void); `ios/project.yml` and both asset-catalog JSON files parse; the
-orb preview uses the same projection maths as the Swift view. The Swift UI has
-not been compiled here: no Swift compiler or Xcode exists in this container.
-The last GitHub build (run 51627414553, commit `526caf6`) ended with the job
-cancelled before a runner started, so even the pre-redesign sources have no
-compiler result yet. See "Broken / not verified".
+Evidence: GitHub Actions run **51703065878** (attempt 2, commit `a84d537`)
+completed success on `macos-15-intel` with Xcode 16.4 / iPhoneOS 18.5 SDK:
+XcodeGen generated the project, `xcodebuild ... CODE_SIGNING_ALLOWED=NO build`
+compiled all 15 Swift files (including the new Canvas orb), packaged
+`Kira-unsigned.ipa` and uploaded artifact `Kira-unsigned-ipa` (850,162 bytes).
+Attempt 1 built and packaged too; only the artifact upload timed out in
+GitHub's CreateArtifact API, and the rerun passed. The downloaded IPA was
+opened and checked: `Payload/Kira.app` holds the compiled `Kira` binary,
+`Assets.car`, `AppIcon60x60@2x.png`, and an Info.plist with
+`CFBundleDisplayName KIRA`, `CFBundleIconName AppIcon`, `CFBundleIcons`,
+`UIUserInterfaceStyle Dark` and `MinimumOSVersion 16.0`. The icon was rendered
+and inspected (particle sphere, three rings, cyan on void); `ios/project.yml`
+and both asset-catalog JSON files parse; all Swift files parse with
+tree-sitter-swift (syntax only). Not verified: no one has seen the app on a
+screen (no simulator, iPhone or screenshot in this container), so the sidebar,
+title truncation, Chat/Talk switch, orb motion and layout are unconfirmed; the
+app was not sideloaded. See "Broken / not verified".
 
 **2026-12-24 — Phone app: remote KIRA for the owner and a few friends.**
 - **Bridge phone API.** `GET /api/phone/me`, `POST /api/phone/chat`,
@@ -2204,15 +2214,18 @@ are hard to undo, and on-demand vision ("KIRA, what is this?").
   from the release's sources, and that compose then recreates both containers. Until a box
   runs it, an upgrade followed by nothing keeps the previous bridge running — which is at
   least the safe direction, and is why the command reports the IDs it saw.
-- **The phone app has never been compiled, run or sideloaded.** No macOS, Xcode or Swift
-  compiler exists in this dev container, so `ios/`, `.github/workflows/ios.yml` and the
-  XcodeGen `project.yml` are written but unbuilt. The review fixes and the 2026-12-25
-  redesign (new files `Theme.swift`, `OrbView.swift`, `SidebarView.swift`, `TalkView.swift`,
-  rewritten `ChatView.swift`, `AppModel.swift`, `ConnectView.swift`, `SettingsView.swift`,
-  the app icon catalog) are all uncompiled; the first macOS build that actually starts is
-  their first compiler check. The last run, 51627414553, was cancelled with no runner. The
-  phone endpoints were tested against local fake Wyoming servers; the real
-  `wyoming-whisper:3.9.1` and `wyoming-piper:2.5.4` containers
+- **The phone app compiles on GitHub but has never been run or sideloaded.** The 2026-12-25
+  redesign (new `Theme.swift`, `OrbView.swift`, `SidebarView.swift`, `TalkView.swift`, rewritten
+  `ChatView.swift`, `AppModel.swift`, `ConnectView.swift`, `SettingsView.swift`, app icon catalog)
+  was compiled by GitHub Actions run 51703065878 (attempt 2, commit `a84d537`, Xcode 16.4 /
+  iPhoneOS 18.5 SDK) and uploaded as `Kira-unsigned-ipa`; the IPA was opened and holds the
+  `Kira` binary, `Assets.car` and `AppIcon60x60@2x.png`. Earlier run 51627414553 (commit
+  `526caf6`) was cancelled before a runner started, and attempt 1 of the redesign run built
+  and packaged fine but its artifact upload hit a GitHub CreateArtifact timeout. No one has
+  seen the app on a screen: there is no simulator, iPhone or screenshot here, so layout,
+  spacing, sidebar, Chat/Talk switch and orb motion are visually unverified, and nothing has
+  been sideloaded. The phone endpoints were tested against local fake Wyoming servers; the
+  real `wyoming-whisper:3.9.1` and `wyoming-piper:2.5.4` containers
   were not reachable, and the ffmpeg fallback ran with this container's ffmpeg rather than the
   bridge image's. The Cloudflare tunnel was not started (no Docker, no Cloudflare account or
   domain here), so `cloudflare/cloudflared:2026.12.2` is a registry tag only, like the other

@@ -184,11 +184,11 @@ A free Apple ID signs an app for 7 days; re-sign with Sideloadly when it stops
 opening. A paid Apple Developer account signs for up to a year. AltStore does the
 same job. The app needs iOS 16 or newer and a microphone.
 
-> **Not verified yet:** this app has not been compiled or sideloaded in the
-> build sandbox (no macOS, Xcode or iPhone there). The Swift sources and project
-> description are written for Xcode 15+/iOS 16 and the workflow is meant to
-> catch any build error on the first run; expect to fix a compile error or two
-> before the first IPA is produced.
+> **Build status:** the GitHub Actions workflow builds this app and uploads
+> `Kira-unsigned-ipa` (verified 2026-12-25, run 51703065878, Xcode 16.4). It has
+> not been sideloaded or run on an iPhone, and the redesigned screens have not
+> been seen on a real display yet. If the workflow's artifact upload fails with
+> a GitHub service timeout, re-run the failed job.
 
 ## 4. Connect the phone
 
@@ -202,7 +202,7 @@ On first launch the app asks for two things:
 The app calls `GET /api/phone/me`, saves the token in the iPhone Keychain and
 opens the chat. After that it reconnects by itself: on launch, when it comes
 back to the foreground, and whenever the network path changes. The status dot in
-the header shows connected / connecting / offline.
+the top bar shows connected / connecting / offline.
 
 ### Invite link (one tap)
 
