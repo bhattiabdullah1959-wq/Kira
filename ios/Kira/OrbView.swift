@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -5,7 +6,7 @@ import SwiftUI
 /// that only appears while KIRA speaks. The geometry, colours, timings and
 /// states are taken from the wall panel's orb (`kira-core/src/orb.ts`) so the
 /// phone shows the same object, redrawn natively with SwiftUI Canvas.
-enum OrbState {
+enum OrbState: Equatable {
     case idle
     case wake
     case listening
@@ -45,6 +46,10 @@ extension OrbState {
 /// Holds the few values that carry from frame to frame (spin angles, wake
 /// burst, eased colours and speeds). Kept apart from the view so SwiftUI never
 /// resets the motion when it re-evaluates the body.
+///
+/// Everything that does not change from frame to frame — ring angles, the
+/// tilted-ring trigonometry, the waveform's x and envelope — is computed once
+/// here, so the Canvas loop only does projection and path building.
 final class OrbEngine {
     private struct Dot {
         let x: Double
@@ -54,17 +59,21 @@ final class OrbEngine {
 
     private struct Ring {
         let radius: Double
-        let tiltX: Double
-        let tiltY: Double
+        let cosTiltX: Double
+        let sinTiltX: Double
+        let cosTiltY: Double
+        let sinTiltY: Double
         let opacity: Double
     }
 
     private let dots: [Dot]
-    private let rings: [Ring] = [
-        Ring(radius: 1.32, tiltX: 0.35, tiltY: 0.6, opacity: 0.55),
-        Ring(radius: 1.52, tiltX: 1.15, tiltY: -0.35, opacity: 0.40),
-        Ring(radius: 1.75, tiltX: -0.5, tiltY: 1.25, opacity: 0.28),
-    ]
+    private let rings: [Ring]
+    private let ringCos: [Double]
+    private let ringSin: [Double]
+    private let waveX: [Double]
+    private let waveEnvelope: [Double]
+    private let wavePhaseA: [Double]
+    private let wavePhaseB: [Double]
 
     private var groupY: Double = 0
     private var ringSpin: Double = 0
@@ -93,30 +102,98 @@ final class OrbEngine {
             return Double(z >> 11) / Double(UInt64(1) << 53)
         }
 
-        let total = max(2, particleCount)
+        // Build the dots as two interleaved Fibonacci spheres of half the
+        // count each. Drawing every other dot (low power mode) then keeps an
+        // even sphere of half the particles instead of an uneven spiral.
+        let total = max(4, particleCount - particleCount % 2)
+        let half = total / 2
+        var layerA: [Dot] = []
+        var layerB: [Dot] = []
+        layerA.reserveCapacity(half)
+        layerB.reserveCapacity(half)
+        for layer in 0..<2 {
+            for index in 0..<half {
+                // Fibonacci sphere: even coverage, no clumping at the poles.
+                let y = 1 - (Double(index) / Double(half - 1)) * 2
+                let ring = (max(0, 1 - y * y)).squareRoot()
+                let theta = Double(index) * 2.399963229728653
+                let shell = 0.92 + random() * 0.11
+                let dot = Dot(
+                    x: cos(theta) * ring * shell,
+                    y: y * shell,
+                    z: sin(theta) * ring * shell
+                )
+                if layer == 0 {
+                    layerA.append(dot)
+                } else {
+                    layerB.append(dot)
+                }
+            }
+        }
         var built: [Dot] = []
         built.reserveCapacity(total)
-        for index in 0..<total {
-            // Fibonacci sphere: even coverage, no clumping at the poles.
-            let y = 1 - (Double(index) / Double(total - 1)) * 2
-            let ring = (max(0, 1 - y * y)).squareRoot()
-            let theta = Double(index) * 2.399963229728653
-            let shell = 0.92 + random() * 0.11
-            built.append(Dot(
-                x: cos(theta) * ring * shell,
-                y: y * shell,
-                z: sin(theta) * ring * shell
-            ))
+        for index in 0..<half {
+            built.append(layerA[index])
+            built.append(layerB[index])
         }
         dots = built
+
+        let specs: [(radius: Double, tiltX: Double, tiltY: Double, opacity: Double)] = [
+            (1.32, 0.35, 0.6, 0.55),
+            (1.52, 1.15, -0.35, 0.40),
+            (1.75, -0.5, 1.25, 0.28),
+        ]
+        rings = specs.map { spec in
+            Ring(
+                radius: spec.radius,
+                cosTiltX: cos(spec.tiltX),
+                sinTiltX: sin(spec.tiltX),
+                cosTiltY: cos(spec.tiltY),
+                sinTiltY: sin(spec.tiltY),
+                opacity: spec.opacity
+            )
+        }
+
+        let ringSegments = 120
+        var cosines: [Double] = []
+        var sines: [Double] = []
+        cosines.reserveCapacity(ringSegments + 1)
+        sines.reserveCapacity(ringSegments + 1)
+        for step in 0...ringSegments {
+            let angle = (Double(step) / Double(ringSegments)) * 2 * Double.pi
+            cosines.append(cos(angle))
+            sines.append(sin(angle))
+        }
+        ringCos = cosines
+        ringSin = sines
+
+        let bars = 64
+        var xs: [Double] = []
+        var envelopes: [Double] = []
+        var phaseA: [Double] = []
+        var phaseB: [Double] = []
+        for index in 0..<bars {
+            let progress = Double(index) / Double(bars - 1)
+            xs.append((progress - 0.5) * 3.1)
+            envelopes.append(cos((progress - 0.5) * Double.pi))
+            phaseA.append(Double(index) * 0.55)
+            phaseB.append(Double(index) * 0.21)
+        }
+        waveX = xs
+        waveEnvelope = envelopes
+        wavePhaseA = phaseA
+        wavePhaseB = phaseB
     }
 
+    /// Draws one frame. `light` halves the particles, ring segments and
+    /// waveform bars (Low Power Mode).
     func draw(
         in context: inout GraphicsContext,
         size: CGSize,
         state: OrbState,
         level: Double,
-        time: TimeInterval
+        time: TimeInterval,
+        light: Bool
     ) {
         let width = Double(size.width)
         let height = Double(size.height)
@@ -164,24 +241,7 @@ final class OrbEngine {
         let cosG = cos(groupY)
         let sinG = sin(groupY)
         let color = Color(.sRGB, red: colorR, green: colorG, blue: colorB, opacity: 1)
-
-        // Soft light behind the sphere.
-        let glowRadius = CGFloat(min(width, height) * 0.44)
-        let glowRect = CGRect(
-            x: CGFloat(cx) - glowRadius,
-            y: CGFloat(cy) - glowRadius,
-            width: glowRadius * 2,
-            height: glowRadius * 2
-        )
-        context.fill(
-            Path(ellipseIn: glowRect),
-            with: .radialGradient(
-                Gradient(colors: [color.opacity(0.20), color.opacity(0.05), color.opacity(0)]),
-                center: CGPoint(x: cx, y: cy),
-                startRadius: 0,
-                endRadius: glowRadius
-            )
-        )
+        let step = light ? 2 : 1
 
         context.blendMode = .plusLighter
 
@@ -190,7 +250,11 @@ final class OrbEngine {
         var near = Path()
         var middle = Path()
         var far = Path()
-        for dot in dots {
+        var dotIndex = 0
+        let dotCount = dots.count
+        while dotIndex < dotCount {
+            let dot = dots[dotIndex]
+            dotIndex += step
             let x = (dot.x * cosG - dot.z * sinG) * groupScale
             let z = (dot.x * sinG + dot.z * cosG) * groupScale
             let y = dot.y * groupScale
@@ -198,11 +262,12 @@ final class OrbEngine {
             let px = cx + x * factor * ppm
             let py = cy - y * factor * ppm
             let radius = max(0.5, 0.0105 * particleSize * ppm * factor * 1.5)
+            let diameter = radius * 2
             let rect = CGRect(
                 x: CGFloat(px - radius),
                 y: CGFloat(py - radius),
-                width: CGFloat(radius * 2),
-                height: CGFloat(radius * 2)
+                width: CGFloat(diameter),
+                height: CGFloat(diameter)
             )
             if factor > 1.12 {
                 near.addEllipse(in: rect)
@@ -216,25 +281,32 @@ final class OrbEngine {
         context.fill(middle, with: .color(color.opacity(0.62)))
         context.fill(far, with: .color(color.opacity(0.34)))
 
-        // Three rings at different tilts, drawn as thin line art.
-        let segments = 120
+        // Three rings at different tilts, drawn as thin line art. Only the
+        // spin and tilt angles change per frame; the ring's own tilt and its
+        // unit circle were computed once in init.
+        let cosSpin = cos(ringSpin)
+        let sinSpin = sin(ringSpin)
+        let cosSpinFast = cos(ringSpin * 1.35)
+        let sinSpinFast = sin(ringSpin * 1.35)
+        let cosTilt = cos(ringTilt)
+        let sinTilt = sin(ringTilt)
+        let lastRingStep = ringCos.count - 1
         for (index, ring) in rings.enumerated() {
             var path = Path()
-            let spin = index % 2 == 0 ? ringSpin : -ringSpin * 1.35
-            let yaw = ring.tiltY + ringTilt
-            let cosSpin = cos(spin)
-            let sinSpin = sin(spin)
-            let cosX = cos(ring.tiltX)
-            let sinX = sin(ring.tiltX)
-            let cosY = cos(yaw)
-            let sinY = sin(yaw)
-            for step in 0...segments {
-                let angle = (Double(step) / Double(segments)) * 2 * Double.pi
-                let rx = cos(angle) * ring.radius
-                let ry = sin(angle) * ring.radius
+            let even = index % 2 == 0
+            let cSpin = even ? cosSpin : cosSpinFast
+            let sSpin = even ? sinSpin : -sinSpinFast
+            let cosY = ring.cosTiltY * cosTilt - ring.sinTiltY * sinTilt
+            let sinY = ring.sinTiltY * cosTilt + ring.cosTiltY * sinTilt
+            let cosX = ring.cosTiltX
+            let sinX = ring.sinTiltX
+            var ringStep = 0
+            while ringStep <= lastRingStep {
+                let rx = ringCos[ringStep] * ring.radius
+                let ry = ringSin[ringStep] * ring.radius
                 // Spin around Z, then tilt around X, then yaw around Y.
-                let x1 = rx * cosSpin - ry * sinSpin
-                let y1 = rx * sinSpin + ry * cosSpin
+                let x1 = rx * cSpin - ry * sSpin
+                let y1 = rx * sSpin + ry * cSpin
                 let y2 = y1 * cosX
                 let z2 = y1 * sinX
                 let x3 = x1 * cosY + z2 * sinY
@@ -247,11 +319,12 @@ final class OrbEngine {
                     x: CGFloat(cx + gx * factor * ppm),
                     y: CGFloat(cy - gy * factor * ppm)
                 )
-                if step == 0 {
+                if ringStep == 0 {
                     path.move(to: point)
                 } else {
                     path.addLine(to: point)
                 }
+                ringStep += step
             }
             context.stroke(
                 path,
@@ -262,22 +335,23 @@ final class OrbEngine {
 
         // Waveform: 64 points that only rise while speaking or listening.
         if waveOpacity > 0.01 {
-            let bars = 64
             let amplitude: Double
             if state == .listening && level > 0.01 {
                 amplitude = max(0, min(1, level))
             } else {
                 amplitude = 0.35 + sin(time * 2.2) * 0.12
             }
+            let t9 = time * 9
+            let t55 = time * 5.5
+            let count = waveX.count
             var path = Path()
-            for index in 0..<bars {
-                let progress = Double(index) / Double(bars - 1)
-                let x = (progress - 0.5) * 3.1
-                let envelope = cos((progress - 0.5) * Double.pi)
+            var index = 0
+            while index < count {
                 let wobble =
-                    sin(Double(index) * 0.55 + time * 9) * 0.5 +
-                    sin(Double(index) * 0.21 - time * 5.5) * 0.5
-                let y = wobble * envelope * amplitude * waveAmount * 1.6
+                    sin(wavePhaseA[index] + t9) * 0.5 +
+                    sin(wavePhaseB[index] - t55) * 0.5
+                let y = wobble * waveEnvelope[index] * amplitude * waveAmount * 1.6
+                let x = waveX[index]
                 let z = 0.35
                 let gx = (x * cosG - z * sinG) * groupScale
                 let gz = (x * sinG + z * cosG) * groupScale
@@ -292,6 +366,7 @@ final class OrbEngine {
                 } else {
                     path.addLine(to: point)
                 }
+                index += step
             }
             context.stroke(
                 path,
@@ -303,12 +378,20 @@ final class OrbEngine {
     }
 }
 
-/// Live orb view. Run it at 30 fps; `reduceMotion` holds one still frame.
+/// Live orb view.
+///
+/// Normal playback is 30 fps. In iPhone Low Power Mode it drops to 20 fps
+/// with half the particles, half the ring segments and half the waveform
+/// bars. Reduce Motion holds one still frame, and the timeline pauses while
+/// the app is in the background. The soft glow is a static SwiftUI background
+/// layer, so the Canvas loop does not repaint it every frame.
 struct KiraOrbView: View {
     let state: OrbState
     var level: Double = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var engine: OrbEngine
 
     init(state: OrbState, level: Double = 0, particleCount: Int = 1400) {
@@ -317,20 +400,51 @@ struct KiraOrbView: View {
         self._engine = State(initialValue: OrbEngine(particleCount: particleCount))
     }
 
+    private var paused: Bool {
+        reduceMotion || scenePhase != .active
+    }
+
+    private var frameInterval: Double {
+        lowPowerMode ? 1.0 / 20.0 : 1.0 / 30.0
+    }
+
+    private var glowColor: Color {
+        Color(hex: state.style.color)
+    }
+
     var body: some View {
-        TimelineView(.animation(
-            minimumInterval: reduceMotion ? 10.0 : 1.0 / 30.0,
-            paused: reduceMotion
-        )) { timeline in
+        TimelineView(.animation(minimumInterval: frameInterval, paused: paused)) { timeline in
             Canvas { context, size in
                 engine.draw(
                     in: &context,
                     size: size,
                     state: state,
                     level: level,
-                    time: timeline.date.timeIntervalSinceReferenceDate
+                    time: timeline.date.timeIntervalSinceReferenceDate,
+                    light: lowPowerMode
                 )
             }
+        }
+        // A new schedule takes effect when the view identity changes with the
+        // power state; the engine keeps the motion continuous.
+        .id(lowPowerMode)
+        .background {
+            GeometryReader { geometry in
+                RadialGradient(
+                    colors: [
+                        glowColor.opacity(0.20),
+                        glowColor.opacity(0.05),
+                        glowColor.opacity(0),
+                    ],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: min(geometry.size.width, geometry.size.height) * 0.44
+                )
+            }
+            .animation(.easeInOut(duration: 0.5), value: state)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
         .accessibilityHidden(true)
     }

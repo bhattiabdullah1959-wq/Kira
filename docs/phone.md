@@ -239,7 +239,10 @@ remove that entry from `KIRA_PHONE_TOKENS` and recreate the bridge.
   Tap the round microphone button to start, tap stop to send. The last exchange
   is shown under the orb, and the **Spoken replies** pill below the button turns
   voice playback on or off. The app records 16 kHz mono WAV, uploads it to
-  `/api/phone/voice`, and plays the WAV reply when spoken replies are on.
+  `/api/phone/voice`, and plays the WAV reply when spoken replies are on. In
+  iPhone **Low Power Mode** the orb drops to 20 frames a second and half the
+  particles so older phones stay smooth; it also pauses while KIRA is in the
+  background.
 - **Settings** (gear in the side drawer): shows your name and role, lets you
   change the server or token, toggle spoken replies, and sign out.
 

@@ -1533,6 +1533,27 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-25 — Talk orb low-power guard.**
+- **Low Power Mode switch.** `KiraOrbView` reads
+  `ProcessInfo.processInfo.isLowPowerModeEnabled` and listens for
+  `NSProcessInfoPowerStateDidChange` while it is on screen. In Low Power Mode
+  the timeline runs at 20 fps instead of 30, and `OrbEngine.draw(light: true)`
+  draws half the particles, half the ring segments (61 points instead of 121)
+  and every other waveform bar.
+- **Even half density.** The particle set is built as two interleaved Fibonacci
+  spheres of half the count each, so the every-other-dot subset is still an
+  even sphere instead of an uneven spiral.
+- **Less per-frame work in every mode.** Ring unit-circle points, ring tilt
+  trigonometry and the waveform x / envelope / phases are precomputed once in
+  `OrbEngine.init`; the Canvas loop only spins, yaws and projects them. The
+  soft glow moved out of the Canvas into a static SwiftUI background gradient
+  (the colour still eases with the orb state). The timeline pauses while the
+  app is not active (`scenePhase != .active`), and Reduce Motion still holds
+  one still frame.
+- **Docs.** `docs/phone.md` notes the Low Power Mode behaviour under Talk mode.
+
+Evidence: pending the next GitHub build.
+
 **2026-12-25 — iPhone app redesign: KIRA brand, chat sidebar, Chat/Talk switch and the orb.**
 - **Rebrand.** New `ios/Kira/Theme.swift` takes the wall panel's palette
   (`kira-core/src/theme/tokens.css`: void `#04070D`, chip `#0B1520`, ink
