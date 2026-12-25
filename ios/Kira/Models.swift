@@ -32,15 +32,36 @@ struct ErrorBody: Codable {
     let detail: String?
 }
 
-enum ChatRole {
+enum ChatRole: String, Codable {
     case user
     case kira
 }
 
-struct ChatMessage: Identifiable, Equatable {
-    let id = UUID()
+struct ChatMessage: Identifiable, Codable, Equatable {
+    var id = UUID()
     let role: ChatRole
     var text: String
     var engine: String? = nil
     var isError: Bool = false
+}
+
+/// One chat thread. Chats are stored on the phone only, in Application Support.
+struct Conversation: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var title: String
+    var messages: [ChatMessage]
+    var updatedAt: Date
+
+    init(id: UUID = UUID(), title: String = "", messages: [ChatMessage] = [], updatedAt: Date = Date()) {
+        self.id = id
+        self.title = title
+        self.messages = messages
+        self.updatedAt = updatedAt
+    }
+}
+
+/// Which side of the app is showing: the typed chat or the voice orb.
+enum AppMode: String {
+    case chat
+    case talk
 }

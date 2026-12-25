@@ -6,8 +6,12 @@ import Foundation
 @MainActor
 final class AudioRecorder: NSObject, ObservableObject {
     @Published var isRecording = false
+    /// Latest microphone level, 0..1, for the listening orb. Polled by AppModel.
+    private(set) var level: Double = 0
+
     private var recorder: AVAudioRecorder?
     private var fileURL: URL?
+    private var meterTimer: Timer?
 
     func requestPermission() async -> Bool {
         await withCheckedContinuation { continuation in
@@ -38,6 +42,7 @@ final class AudioRecorder: NSObject, ObservableObject {
             AVLinearPCMIsNonInterleaved: false
         ]
         let recorder = try AVAudioRecorder(url: url, settings: settings)
+        recorder.isMeteringEnabled = true
         recorder.prepareToRecord()
         guard recorder.record() else {
             throw NSError(
@@ -49,10 +54,13 @@ final class AudioRecorder: NSObject, ObservableObject {
         self.recorder = recorder
         self.fileURL = url
         self.isRecording = true
+        self.level = 0
+        startMetering()
     }
 
     /// Stops and returns the WAV bytes, or nil when nothing was recorded.
     func stop() -> Data? {
+        stopMetering()
         recorder?.stop()
         recorder = nil
         isRecording = false
@@ -63,6 +71,7 @@ final class AudioRecorder: NSObject, ObservableObject {
     }
 
     func cancel() {
+        stopMetering()
         recorder?.stop()
         recorder = nil
         isRecording = false
@@ -70,5 +79,26 @@ final class AudioRecorder: NSObject, ObservableObject {
             try? FileManager.default.removeItem(at: url)
         }
         fileURL = nil
+    }
+
+    private func startMetering() {
+        meterTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let recorder = self.recorder else { return }
+                recorder.updateMeters()
+                let power = Double(recorder.averagePower(forChannel: 0))
+                // -50 dB (quiet) .. 0 dB (loud), the same 0..1 range the panel orb takes.
+                self.level = max(0, min(1, (power + 50) / 50))
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        meterTimer = timer
+    }
+
+    private func stopMetering() {
+        meterTimer?.invalidate()
+        meterTimer = nil
+        level = 0
     }
 }

@@ -10,4 +10,7 @@ spoken reply.
 - **Build without a Mac:** run the **iOS unsigned build** workflow on GitHub and
   download the `Kira-unsigned-ipa` artifact.
 
-The app has no third-party dependencies. It needs iOS 16 or newer.
+The app has no third-party dependencies. It needs iOS 16 or newer. The shell
+follows a Claude/ChatGPT layout: chats live in a side drawer, a top-bar switch
+moves between **Chat** and **Talk**, and Talk mode draws the KIRA orb natively
+(same particle sphere, tilted rings and states as the wall panel).

@@ -12,11 +12,17 @@ final class AppModel: ObservableObject {
     @Published var server: String = ""
     @Published var token: String = ""
     @Published var identity: PhoneIdentity?
-    @Published var messages: [ChatMessage] = []
+    @Published var conversations: [Conversation] = []
+    @Published var activeID: UUID?
     @Published var status: Status = .offline
     @Published var errorText: String?
     @Published var isRecording: Bool = false
     @Published var isSending: Bool = false
+    @Published var orbState: OrbState = .idle
+    @Published var orbLevel: Double = 0
+    @Published var mode: AppMode {
+        didSet { UserDefaults.standard.set(mode.rawValue, forKey: "kira.mode") }
+    }
     @Published var speakReplies: Bool {
         didSet { UserDefaults.standard.set(speakReplies, forKey: "kira.speakReplies") }
     }
@@ -25,6 +31,8 @@ final class AppModel: ObservableObject {
     let player = AudioPlayer()
 
     private var monitor: NWPathMonitor?
+    private var levelTask: Task<Void, Never>?
+    private var chatsLoaded = false
 
     private var client: APIClient? {
         APIClient(server: server, token: token)
@@ -34,13 +42,39 @@ final class AppModel: ObservableObject {
         !server.isEmpty && !token.isEmpty
     }
 
+    // ---------------------------------------------------------------- previews
+    var messages: [ChatMessage] {
+        activeConversation?.messages ?? []
+    }
+
+    var activeConversation: Conversation? {
+        guard let id = activeID else { return nil }
+        return conversations.first { $0.id == id }
+    }
+
+    var sortedConversations: [Conversation] {
+        conversations.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    var activeTitle: String {
+        let title = activeConversation?.title ?? ""
+        return title.isEmpty ? "New chat" : title
+    }
+
     init() {
         server = UserDefaults.standard.string(forKey: "kira.server") ?? ""
         token = KeychainStore.read() ?? ""
         speakReplies = UserDefaults.standard.object(forKey: "kira.speakReplies") as? Bool ?? true
+        mode = AppMode(rawValue: UserDefaults.standard.string(forKey: "kira.mode") ?? "") ?? .chat
         if let name = UserDefaults.standard.string(forKey: "kira.name"),
            let role = UserDefaults.standard.string(forKey: "kira.role") {
             identity = PhoneIdentity(name: name, role: role, voice: true)
+        }
+        player.onFinish = { [weak self] in
+            guard let self else { return }
+            if !self.isSending && !self.isRecording {
+                self.orbState = .idle
+            }
         }
     }
 
@@ -53,6 +87,7 @@ final class AppModel: ObservableObject {
         if identity == nil {
             identity = PhoneIdentity(name: "Kira", role: "guest", voice: true)
         }
+        ensureChatsLoaded()
         Task { await refresh(silent: true) }
     }
 
@@ -141,23 +176,37 @@ final class AppModel: ObservableObject {
     }
 
     private func apply(identity: PhoneIdentity) {
+        let owner = UserDefaults.standard.string(forKey: "kira.chatsOwner")
+        if let owner, owner != identity.name {
+            // A different person signed in on this phone: never show the
+            // previous person's chats.
+            clearChats()
+        }
         self.identity = identity
         UserDefaults.standard.set(identity.name, forKey: "kira.name")
         UserDefaults.standard.set(identity.role, forKey: "kira.role")
+        UserDefaults.standard.set(identity.name, forKey: "kira.chatsOwner")
+        ensureChatsLoaded()
     }
 
     func signOut(message: String? = nil) {
+        levelTask?.cancel()
+        levelTask = nil
         recorder.cancel()
         player.stop()
         isRecording = false
+        isSending = false
+        orbState = .idle
+        orbLevel = 0
         KeychainStore.delete()
         UserDefaults.standard.removeObject(forKey: "kira.server")
         UserDefaults.standard.removeObject(forKey: "kira.name")
         UserDefaults.standard.removeObject(forKey: "kira.role")
+        UserDefaults.standard.removeObject(forKey: "kira.chatsOwner")
         server = ""
         token = ""
         identity = nil
-        messages = []
+        clearChats()
         status = .offline
         errorText = message
     }
@@ -199,14 +248,117 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // ---------------------------------------------------------------- chat
+    // ------------------------------------------------------------------ chats
+    private var chatsURL: URL? {
+        guard let base = try? FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        ) else { return nil }
+        let folder = base.appendingPathComponent("Kira", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("chats.json")
+    }
+
+    private func ensureChatsLoaded() {
+        guard !chatsLoaded else { return }
+        chatsLoaded = true
+        guard let url = chatsURL,
+              let data = try? Data(contentsOf: url) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let saved = try? decoder.decode([Conversation].self, from: data) else { return }
+        conversations = saved
+        if activeID == nil || !saved.contains(where: { $0.id == activeID }) {
+            activeID = sortedConversations.first?.id
+        }
+    }
+
+    private func saveChats() {
+        guard chatsLoaded, let url = chatsURL else { return }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(conversations) else { return }
+        // Chats stay on this phone only. A failed write must not stop a reply.
+        try? data.write(to: url, options: [.atomic, .completeFileProtection])
+    }
+
+    private func clearChats() {
+        levelTask?.cancel()
+        levelTask = nil
+        orbLevel = 0
+        conversations = []
+        activeID = nil
+        if let url = chatsURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+        chatsLoaded = true
+    }
+
+    func startNewChat() {
+        if let current = activeConversation, current.messages.isEmpty { return }
+        let chat = Conversation()
+        conversations.append(chat)
+        activeID = chat.id
+        saveChats()
+    }
+
+    func selectChat(_ id: UUID) {
+        guard conversations.contains(where: { $0.id == id }) else { return }
+        activeID = id
+    }
+
+    func deleteChat(_ id: UUID) {
+        conversations.removeAll { $0.id == id }
+        if activeID == id {
+            activeID = sortedConversations.first?.id
+        }
+        saveChats()
+    }
+
+    private func append(_ message: ChatMessage) {
+        let index: Int
+        if let current = activeID, let found = conversations.firstIndex(where: { $0.id == current }) {
+            index = found
+        } else {
+            let chat = Conversation()
+            conversations.append(chat)
+            activeID = chat.id
+            index = conversations.count - 1
+        }
+        conversations[index].messages.append(message)
+        conversations[index].updatedAt = Date()
+        if conversations[index].title.isEmpty, message.role == .user {
+            conversations[index].title = AppModel.title(from: message.text)
+        }
+        if conversations[index].messages.count > 300 {
+            conversations[index].messages = Array(conversations[index].messages.suffix(300))
+        }
+        saveChats()
+    }
+
+    private static func title(from text: String) -> String {
+        let firstLine = text.split(whereSeparator: { $0.isNewline }).first.map(String.init) ?? text
+        let clean = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty { return "New chat" }
+        if clean.count <= 44 { return clean }
+        return String(clean.prefix(44)).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    // ------------------------------------------------------------------- chat
     func send(text rawText: String) async {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending, let client else { return }
-        messages.append(ChatMessage(role: .user, text: text))
+        ensureChatsLoaded()
+        append(ChatMessage(role: .user, text: text))
         isSending = true
         errorText = nil
-        defer { isSending = false }
+        orbState = .thinking
+        defer {
+            isSending = false
+            if orbState == .thinking { orbState = .idle }
+        }
         do {
             let reply = try await client.chat(text: text, speak: speakReplies)
             status = .connected
@@ -217,9 +369,12 @@ final class AppModel: ObservableObject {
     }
 
     func toggleRecording() async {
+        ensureChatsLoaded()
         if recorder.isRecording {
             let audio = recorder.stop()
             isRecording = false
+            stopLevelPump()
+            orbState = .idle
             guard let audio, !audio.isEmpty else { return }
             await sendVoice(audio)
             return
@@ -234,22 +389,31 @@ final class AppModel: ObservableObject {
             try recorder.start()
             isRecording = true
             errorText = nil
+            orbState = .listening
+            startLevelPump()
         } catch {
             isRecording = false
+            stopLevelPump()
+            orbState = .idle
             errorText = "Could not start recording: \(error.localizedDescription)"
         }
     }
 
     private func sendVoice(_ audio: Data) async {
         guard let client else { return }
+        ensureChatsLoaded()
         isSending = true
         errorText = nil
-        defer { isSending = false }
+        orbState = .thinking
+        defer {
+            isSending = false
+            if orbState == .thinking { orbState = .idle }
+        }
         do {
             let reply = try await client.voice(audio: audio)
             status = .connected
             let transcript = (reply.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            messages.append(ChatMessage(role: .user, text: transcript.isEmpty ? "(voice)" : transcript))
+            append(ChatMessage(role: .user, text: transcript.isEmpty ? "Voice message" : transcript))
             applyReply(reply)
         } catch {
             failed(error)
@@ -257,21 +421,45 @@ final class AppModel: ObservableObject {
     }
 
     private func applyReply(_ reply: ReplyResponse) {
-        messages.append(ChatMessage(role: .kira, text: reply.reply, engine: reply.engine))
+        append(ChatMessage(role: .kira, text: reply.reply, engine: reply.engine))
         if speakReplies, let encoded = reply.audio, let data = Data(base64Encoded: encoded) {
-            player.play(data: data)
+            orbState = player.play(data: data) ? .speaking : .idle
+        } else {
+            orbState = .idle
         }
     }
 
     private func failed(_ error: Error) {
+        orbState = .idle
         if case APIClient.APIError.rejected(401, _) = error {
             signOut(message: "KIRA refused this token. Ask the owner for a new invite.")
             return
         }
         status = isNetworkError(error) ? .offline : .connected
         let text = message(for: error)
-        errorText = text
-        messages.append(ChatMessage(role: .kira, text: text, isError: true))
+        // The failure itself is shown in the chat as a KIRA line, so do not
+        // also raise the banner above the composer.
+        errorText = nil
+        append(ChatMessage(role: .kira, text: text, isError: true))
+    }
+
+    private func startLevelPump() {
+        levelTask?.cancel()
+        orbLevel = 0
+        levelTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if !self.isRecording { return }
+                self.orbLevel = self.recorder.level
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+    }
+
+    private func stopLevelPump() {
+        levelTask?.cancel()
+        levelTask = nil
+        orbLevel = 0
     }
 
     private func isNetworkError(_ error: Error) -> Bool {

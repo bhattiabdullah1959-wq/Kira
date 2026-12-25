@@ -226,13 +226,22 @@ remove that entry from `KIRA_PHONE_TOKENS` and recreate the bridge.
 
 ### Using the app
 
-- **Ask by voice**: tap the blue microphone button, speak, tap the red stop
-  button. The app records 16 kHz mono WAV, uploads it to `/api/phone/voice`, and
-  plays the WAV reply when **Speak replies** is on (the speaker button in the
-  composer toggles it).
-- **Ask by text**: type in the field and press send.
-- **Settings** (gear): shows your name and role, lets you change the server or
-  token, toggle spoken replies, and sign out.
+- **Chats (side drawer):** tap the sidebar button (top left) to open the chat
+  list. **New chat** starts a fresh thread; tap a chat to reopen it; long-press
+  a chat to delete it. Chats are saved on the phone only and are deleted when
+  you sign out (or when a different person signs in).
+- **Chat mode:** the default view. Type in the field and press send, or tap the
+  microphone button to ask by voice. Your messages sit in bubbles on the right;
+  KIRA's answers are plain text with a small engine label.
+- **Talk mode:** tap **Talk** in the top bar to switch. The Kira orb fills the
+  screen: it pulses when idle, reacts to your voice while listening, spins fast
+  and turns violet while thinking, and shows a waveform while the reply plays.
+  Tap the round microphone button to start, tap stop to send. The last exchange
+  is shown under the orb, and the **Spoken replies** pill below the button turns
+  voice playback on or off. The app records 16 kHz mono WAV, uploads it to
+  `/api/phone/voice`, and plays the WAV reply when spoken replies are on.
+- **Settings** (gear in the side drawer): shows your name and role, lets you
+  change the server or token, toggle spoken replies, and sign out.
 
 ## 5. API (for debugging)
 

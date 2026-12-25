@@ -5,7 +5,7 @@ Compose stack for a normal Linux box (`compose/ai-box`), and a Fedora bootc
 appliance image for a dedicated box (`appliance/`). Nothing talks to a cloud
 service: no accounts, no API keys, no telemetry.
 
-Last updated: 2026-12-24.
+Last updated: 2026-12-25.
 
 ## How this file is used
 
@@ -25,7 +25,7 @@ else is listed under "Not verified" and never described as working.
 | Home Assistant | bridge conversation/service calls, announcements, camera→satellite alert map | bridge suite: 140 passed, re-run fresh 2026-12-24 (phone app) |
 | HA staging | `install-ha-box.sh` writes `secrets.yaml` from `KIRA_TOKEN`, skips it (removing any stale copy) when that token is empty, and writes the token verbatim whatever it contains | stage-2 run (4 cases) and stage-3 escaping run, below |
 | Panel | `kira-core` status/chat UI | `npm run build` passes, re-run fresh 2026-11-27 (stage 8); not run against a live bridge |
-| Phone app | bridge `/api/phone/*` with `guest`/`owner` tokens and Wyoming voice (whisper + piper); SwiftUI app in `ios/`; optional Cloudflare Tunnel compose file; `docs/phone.md` | bridge suite: 145 passed (22 phone tests, fake local Wyoming server, real ffmpeg decode; review fixes below); **app not compiled or sideloaded; see below** |
+| Phone app | bridge `/api/phone/*` with `guest`/`owner` tokens and Wyoming voice (whisper + piper); SwiftUI app in `ios/` with KIRA theme, chat sidebar, Chat/Talk switch, native orb and app icon; optional Cloudflare Tunnel compose file; `docs/phone.md` | bridge suite: 145 passed (22 phone tests, fake local Wyoming server, real ffmpeg decode; review fixes below); **app not compiled or sideloaded; see below** |
 | Gaming mode | pause the brain, free the GPU, move the brain to another host | script logic exercised with stubs |
 | `.env` parsing | one parser per tree, never sourced: `scripts/env.sh` (repo) and `appliance/env.sh` (image, at `/usr/local/lib/kira/env.sh`) | `make -C appliance check` green; consumers run against a `.env` with quoted values |
 | Version pins | every container on an exact release tag, plus a kernel-exact akmods tag and a digest tag for BIB | 14 manifest lookups, all HTTP 200; a bogus tag returns 404, so the check discriminates |
@@ -1533,6 +1533,52 @@ no real vision model was called and no browser was driven, so the capture path, 
 spoken answer and the button's appearance were not seen. iOS Safari has no
 `getDisplayMedia`; the button is written to say so.
 
+**2026-12-25 — iPhone app redesign: KIRA brand, chat sidebar, Chat/Talk switch and the orb.**
+- **Rebrand.** New `ios/Kira/Theme.swift` takes the wall panel's palette
+  (`kira-core/src/theme/tokens.css`: void `#04070D`, chip `#0B1520`, ink
+  `#E2F4FF`, dim `#94ACBE`, core `#38F6FF`, warn/good/alert) so both surfaces
+  look like one product. The app icon
+  (`ios/Kira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`, 1024 px RGB,
+  no alpha) is the orb on the void background; `project.yml` sets
+  `ASSETCATALOG_COMPILER_APPICON_NAME`, `CFBundleIconName` and
+  `UIUserInterfaceStyle: Dark`.
+- **Claude/ChatGPT layout.** `ChatView.swift` is now a shell: top bar (chat
+  list button, chat title and connection state, Chat/Talk switch), a chat pane,
+  and a slide-in `SidebarView.swift` drawer with New chat, the chat list
+  (relative time, long-press delete) and the account row with Settings. User
+  messages sit in right-hand bubbles; KIRA answers are plain left-hand text
+  with a small orb mark and engine label. The empty chat shows the live orb and
+  three suggestion chips. The composer keeps text and voice, with the recording
+  note and error banner above it.
+- **Chat history on the phone.** `Models.swift` adds `Conversation` and makes
+  `ChatMessage` Codable; `AppModel` keeps `conversations` and `activeID`,
+  titles a chat from its first user line, saves to
+  `Application Support/Kira/chats.json` (ISO-8601 dates, atomic, file
+  protection) and deletes the file on sign-out or when a different identity
+  signs in. `startNewChat`, `selectChat` and `deleteChat` are in `AppModel`.
+- **Talk mode and the orb.** `OrbView.swift` redraws the panel's orb natively in
+  SwiftUI `Canvas` with the same geometry and state table as
+  `kira-core/src/orb.ts`: Fibonacci-sphere particles in three depth bands, the
+  three tilted rings, the 64-point waveform, eased colour and speed changes,
+  the same `idle` / `wake` / `listening` / `thinking` / `speaking` / `alert`
+  styles, on a 45° camera at z = 4.6. Runs at 30 fps; reduce-motion holds one
+  frame. `TalkView.swift` drives it from `AppModel.orbState` (listening while
+  recording, thinking while sending, speaking while the WAV reply plays, idle
+  otherwise) with live mic level from `AudioRecorder` metering. Big mic button
+  and spoken-replies pill; the last exchange sits under the orb.
+  `AudioPlayer` now reports when playback ends. The same orb is the Connect
+  screen hero and the empty-chat mark.
+- **Docs.** `docs/phone.md` "Using the app" covers chats, both modes and where
+  the speaker toggle lives; `ios/README.md` describes the layout.
+
+Evidence: the icon was rendered and inspected (particle sphere, three rings,
+cyan on void); `ios/project.yml` and both asset-catalog JSON files parse; the
+orb preview uses the same projection maths as the Swift view. The Swift UI has
+not been compiled here: no Swift compiler or Xcode exists in this container.
+The last GitHub build (run 51627414553, commit `526caf6`) ended with the job
+cancelled before a runner started, so even the pre-redesign sources have no
+compiler result yet. See "Broken / not verified".
+
 **2026-12-24 — Phone app: remote KIRA for the owner and a few friends.**
 - **Bridge phone API.** `GET /api/phone/me`, `POST /api/phone/chat`,
   `POST /api/phone/voice` accept a named token from `KIRA_PHONE_TOKENS`
@@ -2160,9 +2206,13 @@ are hard to undo, and on-demand vision ("KIRA, what is this?").
   least the safe direction, and is why the command reports the IDs it saw.
 - **The phone app has never been compiled, run or sideloaded.** No macOS, Xcode or Swift
   compiler exists in this dev container, so `ios/`, `.github/workflows/ios.yml` and the
-  XcodeGen `project.yml` are written but unbuilt. The review fixes above are also
-  uncompiled; the first macOS build is their first compiler check. The phone endpoints were tested against local
-  fake Wyoming servers; the real `wyoming-whisper:3.9.1` and `wyoming-piper:2.5.4` containers
+  XcodeGen `project.yml` are written but unbuilt. The review fixes and the 2026-12-25
+  redesign (new files `Theme.swift`, `OrbView.swift`, `SidebarView.swift`, `TalkView.swift`,
+  rewritten `ChatView.swift`, `AppModel.swift`, `ConnectView.swift`, `SettingsView.swift`,
+  the app icon catalog) are all uncompiled; the first macOS build that actually starts is
+  their first compiler check. The last run, 51627414553, was cancelled with no runner. The
+  phone endpoints were tested against local fake Wyoming servers; the real
+  `wyoming-whisper:3.9.1` and `wyoming-piper:2.5.4` containers
   were not reachable, and the ffmpeg fallback ran with this container's ffmpeg rather than the
   bridge image's. The Cloudflare tunnel was not started (no Docker, no Cloudflare account or
   domain here), so `cloudflare/cloudflared:2026.12.2` is a registry tag only, like the other

@@ -53,7 +53,14 @@ struct SettingsView: View {
 
                 Section("Voice") {
                     Toggle("Speak replies", isOn: $model.speakReplies)
+                        .tint(KiraTheme.core)
                     Text("KIRA records 16 kHz mono audio, transcribes it on your house machine, and sends the spoken reply back.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Chats") {
+                    Text("Chats are saved on this phone only. Signing out deletes them.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -65,6 +72,8 @@ struct SettingsView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(KiraBackdrop())
             .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -76,5 +85,7 @@ struct SettingsView: View {
                 token = model.token
             }
         }
+        .preferredColorScheme(.dark)
+        .tint(KiraTheme.core)
     }
 }

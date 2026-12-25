@@ -5,8 +5,12 @@ import Foundation
 final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var isPlaying = false
     private var player: AVAudioPlayer?
+    /// Called on the main actor when a reply finishes playing, so the orb can
+    /// go back to idle.
+    var onFinish: (() -> Void)?
 
-    func play(data: Data) {
+    @discardableResult
+    func play(data: Data) -> Bool {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(
@@ -20,8 +24,10 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             player.prepareToPlay()
             self.player = player
             isPlaying = player.play()
+            return isPlaying
         } catch {
             isPlaying = false
+            return false
         }
     }
 
@@ -35,6 +41,7 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         Task { @MainActor in
             self.isPlaying = false
             self.player = nil
+            self.onFinish?()
         }
     }
 }
